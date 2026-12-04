@@ -5,6 +5,22 @@ import numpy as np
 import plotly.graph_objects as go
 
 st.set_page_config(page_title="TradeMind AI", page_icon="📈", layout="wide")
+st.markdown("""<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
+.stApp{background:radial-gradient(ellipse at 50% -15%,#17283a 0%,#0b111c 48%,#080d15 100%);color:#e8eef7;font-family:'DM Sans',sans-serif}
+[data-testid="stHeader"]{background:rgba(8,13,21,.82)}
+[data-testid="stSidebar"]{background:#0c1420;border-right:1px solid #233247}
+h1,h2,h3{font-family:'Space Grotesk',sans-serif;letter-spacing:-.035em}
+h1{font-size:2.35rem!important}
+[data-testid="stMetric"]{background:linear-gradient(145deg,#152235,#101927);border:1px solid #263950;padding:16px 18px;border-radius:14px;box-shadow:0 8px 24px #0002}
+[data-testid="stMetricLabel"]{color:#91a6bf!important}
+[data-testid="stMetricValue"]{color:#f3f7fc!important}
+.stButton>button,.stDownloadButton>button{border-radius:10px;border:1px solid #2d4964;background:#14263a;color:#eaf3ff}
+[data-testid="stDataFrame"],[data-testid="stPlotlyChart"]{border:1px solid #233247;border-radius:14px;overflow:hidden}
+hr{border-color:#26364a}
+.tm-kicker{color:#18c58f;font-size:.75rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
+.tm-subtitle{color:#91a3b9;margin-top:-8px}
+</style>""", unsafe_allow_html=True)
 
 UNIVERSE = {
     "NIFTY 50": "^NSEI", "BANK NIFTY": "^NSEBANK",
@@ -43,13 +59,14 @@ def load_data(symbol, period, interval="1d"):
 def inr(x):
     return f"₹{x:,.2f}" if pd.notna(x) else "—"
 
-st.title("📈 TradeMind AI")
-st.caption("Indian-market technical research workspace | Daily timeframe | Educational use only")
+st.markdown("<div class=\"tm-kicker\">SMART MONEY • MARKET STRUCTURE • TECHNICAL RESEARCH</div>", unsafe_allow_html=True)
+st.title("TradeMind AI  ↗")
+st.markdown("<div class=\"tm-subtitle\">A chart-first workspace for Indian markets. Study price action, liquidity and structure — not just quotes.</div>", unsafe_allow_html=True)
 with st.sidebar:
     st.header("Workspace")
     page = st.radio("Navigate", ["Market Overview", "Stock Analysis", "Market Scanner", "Risk Calculator", "AI Analyst", "Methodology"])
-    chart_view = st.selectbox("Chart timeframe", ["1 Day", "1 Week", "1 Month"], index=2)
-    timeframe = {"1 Day": ("1d", "5m"), "1 Week": ("5d", "30m"), "1 Month": ("1mo", "1d")}
+    chart_view = st.selectbox("Chart history", ["1 Day", "1 Week", "1 Month", "1 Year", "3Y", "5Y", "Overall"], index=2)
+    timeframe = {"1 Day": ("1d", "5m"), "1 Week": ("5d", "30m"), "1 Month": ("1mo", "1h"), "1 Year": ("1y", "1d"), "3Y": ("3y", "1wk"), "5Y": ("5y", "1wk"), "Overall": ("max", "1mo")}
     chart_period, chart_interval = timeframe[chart_view]
     st.divider()
     st.caption("Market data is sourced through Yahoo Finance/yfinance and is not an exchange-authorized real-time feed.")
@@ -96,9 +113,31 @@ elif page == "Stock Analysis":
         fig.add_trace(go.Candlestick(x=d.index, open=d.Open, high=d.High, low=d.Low, close=d.Close, name="Price"))
         fig.add_trace(go.Scatter(x=d.index, y=d.EMA20, name="EMA 20"))
         fig.add_trace(go.Scatter(x=d.index, y=d.EMA50, name="EMA 50"))
-        fig.update_layout(template="plotly_dark", height=560, xaxis_rangeslider_visible=False)
+        show_liquidity = st.checkbox("Show liquidity levels", value=True)
+        show_fvg = st.checkbox("Show Fair Value Gap candidates", value=True)
+        if show_liquidity and len(d) >= 12:
+            prior_high = d["High"].iloc[-11:-1].max()
+            prior_low = d["Low"].iloc[-11:-1].min()
+            fig.add_hline(y=prior_high, line_dash="dot", line_color="#ff657a",
+                          annotation_text="Prior 10-bar high / buy-side liquidity")
+            fig.add_hline(y=prior_low, line_dash="dot", line_color="#18c58f",
+                          annotation_text="Prior 10-bar low / sell-side liquidity")
+        if show_fvg and len(d) >= 3:
+            first, third = d.iloc[-3], d.iloc[-1]
+            if third.Low > first.High:
+                fig.add_hrect(y0=first.High, y1=third.Low, fillcolor="#18c58f",
+                              opacity=.13, line_width=0, annotation_text="Bullish 3-candle gap candidate")
+            elif third.High < first.Low:
+                fig.add_hrect(y0=third.High, y1=first.Low, fillcolor="#ff657a",
+                              opacity=.13, line_width=0, annotation_text="Bearish 3-candle gap candidate")
+        fig.update_layout(template="plotly_dark", height=650, xaxis_rangeslider_visible=False,
+            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(10,17,27,.55)",
+            font=dict(family="DM Sans", color="#c9d6e5"),
+            margin=dict(l=12,r=18,t=34,b=12), legend=dict(orientation="h",y=1.03,x=0),
+            xaxis=dict(showgrid=True,gridcolor="#1d2a3b"), yaxis=dict(showgrid=True,gridcolor="#1d2a3b"))
         st.plotly_chart(fig, use_container_width=True)
-        st.markdown("### Structure notes")
+        st.caption(f"Showing {chart_view} · {chart_interval} candles · Yahoo Finance history and interval availability may be limited.")
+        st.markdown("### Market structure & liquidity")
         st.write("Trend filter:", "Bullish EMA alignment" if x.EMA20 > x.EMA50 else "Bearish EMA alignment")
         if x.BullSweep:
             st.success("Potential sell-side liquidity sweep: price traded below the previous 10-bar low and closed back above it.")
@@ -106,7 +145,7 @@ elif page == "Stock Analysis":
             st.warning("Potential buy-side liquidity sweep: price traded above the previous 10-bar high and closed back below it.")
         else:
             st.info("No 10-bar liquidity sweep detected on the latest candle.")
-        st.caption("These are OHLC heuristics, not confirmation of institutional orders or intent.")
+        st.caption("Liquidity and gap zones are OHLC-based candidates, not verified institutional order flow. BOS/CHoCH and order-block detection are planned next.")
 
 elif page == "Market Scanner":
     st.subheader("Daily watchlist scanner")
