@@ -17,8 +17,8 @@ UNIVERSE = {
 }
 
 @st.cache_data(ttl=300, show_spinner=False)
-def load_data(symbol, period):
-    df = yf.download(symbol, period=period, interval="1d", auto_adjust=True, progress=False)
+def load_data(symbol, period, interval="1d"):
+    df = yf.download(symbol, period=period, interval=interval, auto_adjust=True, progress=False)
     if df is None or df.empty:
         return pd.DataFrame()
     if isinstance(df.columns, pd.MultiIndex):
@@ -48,7 +48,9 @@ st.caption("Indian-market technical research workspace | Daily timeframe | Educa
 with st.sidebar:
     st.header("Workspace")
     page = st.radio("Navigate", ["Market Overview", "Stock Analysis", "Market Scanner", "Risk Calculator", "AI Analyst", "Methodology"])
-    period = st.selectbox("Chart history", ["3mo", "6mo", "1y", "2y", "5y"], index=2)
+    chart_view = st.selectbox("Chart timeframe", ["1 Day", "1 Week", "1 Month"], index=2)
+    timeframe = {"1 Day": ("1d", "5m"), "1 Week": ("5d", "30m"), "1 Month": ("1mo", "1d")}
+    chart_period, chart_interval = timeframe[chart_view]
     st.divider()
     st.caption("Market data is sourced through Yahoo Finance/yfinance and is not an exchange-authorized real-time feed.")
 
@@ -57,7 +59,7 @@ if page == "Market Overview":
     c1, c2 = st.columns(2)
     for col, label in [(c1, "NIFTY 50"), (c2, "BANK NIFTY")]:
         with col:
-            d = load_data(UNIVERSE[label], "6mo")
+            d = load_data(UNIVERSE[label], "6mo", "1d")
             if len(d) > 1:
                 change = (d.Close.iloc[-1] / d.Close.iloc[-2] - 1) * 100
                 st.metric(label, inr(d.Close.iloc[-1]), f"{change:.2f}%")
@@ -66,7 +68,7 @@ if page == "Market Overview":
     st.markdown("### Watchlist")
     rows = []
     for name, ticker in list(UNIVERSE.items())[2:]:
-        d = load_data(ticker, "3mo")
+        d = load_data(ticker, "3mo", "1d")
         if len(d) > 1:
             x = d.iloc[-1]
             rows.append({"Symbol": name, "Close": x.Close,
@@ -80,7 +82,7 @@ if page == "Market Overview":
 
 elif page == "Stock Analysis":
     name = st.selectbox("Instrument", list(UNIVERSE))
-    d = load_data(UNIVERSE[name], period)
+    d = load_data(UNIVERSE[name], chart_period, chart_interval)
     if d.empty:
         st.error("No data returned for this ticker. Try again later.")
     else:
@@ -113,7 +115,7 @@ elif page == "Market Scanner":
     names = list(UNIVERSE.items())[2:]
     bar = st.progress(0)
     for i, (name, ticker) in enumerate(names):
-        d = load_data(ticker, "6mo")
+        d = load_data(ticker, "6mo", "1d")
         if len(d) > 1:
             x = d.iloc[-1]
             result.append({"Symbol":name, "Close":x.Close,
@@ -148,7 +150,7 @@ elif page == "AI Analyst":
     st.subheader("TradeMind research assistant")
     st.info("The first release uses a transparent rule-based analyst; generative AI is not connected yet.")
     ticker_name = st.selectbox("Analyse", list(UNIVERSE), key="analyst_ticker")
-    d = load_data(UNIVERSE[ticker_name], period)
+    d = load_data(UNIVERSE[ticker_name], chart_period, chart_interval)
     if not d.empty:
         x = d.iloc[-1]
         trend = "bullish" if x.EMA20 > x.EMA50 else "bearish"
@@ -182,4 +184,4 @@ else:
 """)
     st.warning("Educational research software only. Not investment advice.")
 st.divider()
-st.caption("TradeMind AI • Prototype v1 • Verify all data and signals independently.")
+st.caption("TradeMind AI • Prototype v1.1 • Verify all data and signals independently.")
