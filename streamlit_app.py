@@ -523,7 +523,7 @@ def analyse_news_with_ai(symbol, news_items, technical_context):
     return json.loads(response.output_text)
 
 st.markdown("<div class=\"tm-kicker\">SMART MONEY &nbsp;·&nbsp; MARKET STRUCTURE &nbsp;·&nbsp; TECHNICAL RESEARCH</div>", unsafe_allow_html=True)
-st.title("TradeMind <span style='color:#18c58f'>AI</span>", anchor=False)
+st.markdown("<h1 style='font-family:Space Grotesk,sans-serif;letter-spacing:-.035em;font-size:2.35rem;font-weight:700;margin:0 0 .35rem 0;color:#f2f6fb'>TradeMind <span style='color:#18c58f'>AI</span></h1>", unsafe_allow_html=True)
 st.markdown("<div class=\"tm-subtitle\">Your Indian-market research desk — price action, liquidity and structure in one workspace.</div><div class=\"tm-topline\"></div>", unsafe_allow_html=True)
 with st.sidebar:
     st.header("Workspace")
