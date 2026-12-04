@@ -684,7 +684,7 @@ st.markdown("<h1 style='font-family:Space Grotesk,sans-serif;letter-spacing:-.03
 st.markdown("<div class=\"tm-subtitle\">Your Indian-market research desk — price action, liquidity and structure in one workspace.</div><div class=\"tm-topline\"></div>", unsafe_allow_html=True)
 with st.sidebar:
     st.header("Workspace")
-    page = st.radio("Navigate", ["Trade Setup", "Backtesting", "Market Overview", "Stock Analysis", "Market Scanner", "Risk Calculator", "AI Analyst", "Methodology"])
+    page = st.radio("Navigate", ["Trade Setup", "Market Overview", "Stock Analysis", "Market Scanner", "Risk Calculator", "AI Analyst", "Methodology"])
     if page != "Trade Setup":
         chart_view = st.selectbox("Chart history", ["1 Day", "1 Week", "1 Month", "1 Year", "3Y", "5Y", "Overall"], index=2)
         timeframe = {"1 Day": ("1d", "5m"), "1 Week": ("5d", "30m"), "1 Month": ("1mo", "1h"), "1 Year": ("1y", "1d"), "3Y": ("3y", "1wk"), "5Y": ("5y", "1wk"), "Overall": ("max", "1mo")}
@@ -693,6 +693,7 @@ with st.sidebar:
         st.caption("Market data is sourced through Yahoo Finance/yfinance and is not an exchange-authorized real-time feed.")
 
 if page == "Trade Setup":
+    trade_setup_backtest_data = None
     try:
         with st.spinner("Loading NSE stock list..."):
             trade_setup_symbols = load_nse_universe()["SYMBOL"].tolist()
@@ -741,6 +742,7 @@ if page == "Trade Setup":
                         selected_short = selected_trade_stock
                         with st.spinner(f"Reviewing {selected_short}..."):
                             detail = load_data(f"{selected_short}.NS", "1y", "1d")
+                            trade_setup_backtest_data = detail
                             news = fetch_relevant_news(selected_short)
                         if detail.empty:
                             st.warning(f"Daily price history is unavailable for {selected_short}. Try another stock or check again later.")
@@ -917,6 +919,7 @@ if page == "Trade Setup":
                 selected_ticker = f"{selected_stock}.NS"
                 st.caption(f"Selected stock: **{selected_stock}**")
                 setup_data = load_data(selected_ticker, period, interval)
+                trade_setup_backtest_data = setup_data
                 if setup_data.empty:
                     st.error(f"Couldn't load market data for {selected_stock} just now.")
                 else:
@@ -1002,6 +1005,59 @@ if page == "Trade Setup":
                                 st.caption("The dial scores trend separation and breakout clearance relative to ATR. It is an unvalidated technical-strength heuristic, not a statistical confidence estimate or guarantee. The entry uses the latest available candle close; stop loss and targets are estimates, not guaranteed execution prices.")
 
                 st.caption("Market data comes from Yahoo Finance and may be delayed. Check the live price in Groww before making any decision. TradeMind does not place orders.")
+
+    # Put current trade guidance and its historical evidence together on one screen.
+    if instrument_type == "Equity" and trade_setup_backtest_data is not None and not trade_setup_backtest_data.empty:
+        st.divider()
+        st.markdown("### Strategy history for this stock and trading style")
+        st.caption("This automatically tests the same long-entry rule against the available history. It is supporting evidence, not a forecast or a guarantee.")
+        with st.spinner("Checking how the strategy performed on this stock's available history..."):
+            history_trades, history_equity, history_error = run_equity_backtest(
+                trade_setup_backtest_data, initial_capital=100000,
+                risk_pct=1.0, max_allocation_pct=25.0, cost_bps=10.0
+            )
+        if history_error:
+            st.info(history_error)
+        else:
+            history_count = len(history_trades)
+            history_wins = int((history_trades["Net P&L"] > 0).sum())
+            history_win_rate = history_wins / history_count * 100 if history_count else 0.0
+            history_profit = float(history_trades["Net P&L"].sum())
+            history_gross_wins = float(history_trades.loc[history_trades["Net P&L"] > 0, "Net P&L"].sum())
+            history_gross_losses = abs(float(history_trades.loc[history_trades["Net P&L"] < 0, "Net P&L"].sum()))
+            history_pf = history_gross_wins / history_gross_losses if history_gross_losses else (float("inf") if history_gross_wins else 0.0)
+            if not history_equity.empty:
+                history_peaks = history_equity["Equity"].cummax()
+                history_dd = float(((history_equity["Equity"] / history_peaks - 1) * 100).min())
+            else:
+                history_dd = 0.0
+            hm = st.columns(5)
+            hm[0].metric("Historical trades", f"{history_count}")
+            hm[1].metric("Win rate", f"{history_win_rate:.1f}%")
+            hm[2].metric("Net P&L", inr(history_profit))
+            hm[3].metric("Profit factor", f"{history_pf:.2f}" if np.isfinite(history_pf) else "∞")
+            hm[4].metric("Max drawdown", f"{history_dd:.2f}%")
+            if history_count < 20:
+                st.warning("Small sample: fewer than 20 historical trades. Treat these statistics as preliminary, not reliable evidence.")
+            elif history_pf <= 1 or history_profit <= 0:
+                st.warning("This historical test has not shown a positive net result after estimated costs. Be cautious with fresh signals.")
+            else:
+                st.success("The historical simulation was net positive after estimated costs. This is encouraging, but does not establish future profitability.")
+            with st.expander("See historical trades and equity curve"):
+                hist_curve = go.Figure()
+                hist_curve.add_trace(go.Scatter(
+                    x=history_equity["Date"], y=history_equity["Equity"],
+                    mode="lines", name="Simulated equity",
+                    line=dict(width=2, color="#18c58f")
+                ))
+                hist_curve.update_layout(template="plotly_dark", height=260,
+                    paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(10,17,27,.55)",
+                    margin=dict(l=12, r=12, t=15, b=10),
+                    xaxis_title="Exit date", yaxis_title="Simulated equity (₹)")
+                st.plotly_chart(hist_curve, use_container_width=True, config={"displayModeBar": False})
+                st.dataframe(history_trades, use_container_width=True)
+            st.caption("Important: this historical engine tests long-only entries, even when the live setup can display SELL. It uses Yahoo Finance data, estimated costs and simplified fills; it does not validate short trades or guarantee that a live order will fill at these prices.")
+
 elif page == "Backtesting":
     # Match Trade Setup: results on the left, all controls stacked in one right column.
     main_col, setup_col = st.columns([3.5, 1.15], gap="large")
