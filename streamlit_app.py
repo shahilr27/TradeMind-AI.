@@ -55,13 +55,45 @@ def add_indicators(df):
 
 @st.cache_data(ttl=300, show_spinner=False)
 def load_data(symbol, period, interval="1d"):
+    needed = ["Open", "High", "Low", "Close", "Volume"]
     df = yf.download(symbol, period=period, interval=interval, auto_adjust=True, progress=False)
+
+    # yfinance can return either (Price, Ticker) or (Ticker, Price)
+    # MultiIndex columns. Select the requested ticker when present, then
+    # normalize the OHLCV field names before validating the response.
+    if df is not None and not df.empty and isinstance(df.columns, pd.MultiIndex):
+        selected = None
+        for level in range(df.columns.nlevels):
+            values = df.columns.get_level_values(level)
+            if symbol in values:
+                selected = df.xs(symbol, axis=1, level=level, drop_level=True)
+                break
+        if selected is not None:
+            df = selected
+        else:
+            price_level = None
+            for level in range(df.columns.nlevels):
+                names = {str(value).title() for value in df.columns.get_level_values(level)}
+                if set(needed).issubset(names):
+                    price_level = level
+                    break
+            if price_level is not None:
+                df.columns = df.columns.get_level_values(price_level)
+            else:
+                return pd.DataFrame()
+
+    if df is None or df.empty:
+        # Single-ticker history is a useful fallback when download() returns
+        # an empty response or an unexpected column layout.
+        try:
+            df = yf.Ticker(symbol).history(period=period, interval=interval, auto_adjust=True)
+        except Exception:
+            return pd.DataFrame()
+
     if df is None or df.empty:
         return pd.DataFrame()
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
     df.columns = [str(c).title() for c in df.columns]
-    needed = ["Open", "High", "Low", "Close", "Volume"]
+    df = df.loc[:, ~pd.Index(df.columns).duplicated(keep="first")]
     if not all(c in df.columns for c in needed):
         return pd.DataFrame()
     return add_indicators(df[needed].dropna().copy())
