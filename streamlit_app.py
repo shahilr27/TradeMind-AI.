@@ -13,19 +13,38 @@ from urllib.parse import quote
 st.set_page_config(page_title="TradeMind AI", page_icon="📈", layout="wide")
 st.markdown("""<style>
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
-.stApp{background:radial-gradient(ellipse at 50% -15%,#17283a 0%,#0b111c 48%,#080d15 100%);color:#e8eef7;font-family:'DM Sans',sans-serif}
-[data-testid="stHeader"]{background:rgba(8,13,21,.82)}
-[data-testid="stSidebar"]{background:#0c1420;border-right:1px solid #233247}
-h1,h2,h3{font-family:'Space Grotesk',sans-serif;letter-spacing:-.035em}
-h1{font-size:2.35rem!important}
-[data-testid="stMetric"]{background:linear-gradient(145deg,#152235,#101927);border:1px solid #263950;padding:16px 18px;border-radius:14px;box-shadow:0 8px 24px #0002}
-[data-testid="stMetricLabel"]{color:#91a6bf!important}
-[data-testid="stMetricValue"]{color:#f3f7fc!important}
-.stButton>button,.stDownloadButton>button{border-radius:10px;border:1px solid #2d4964;background:#14263a;color:#eaf3ff}
-[data-testid="stDataFrame"],[data-testid="stPlotlyChart"]{border:1px solid #233247;border-radius:14px;overflow:hidden}
-hr{border-color:#26364a}
-.tm-kicker{color:#18c58f;font-size:.75rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
-.tm-subtitle{color:#91a3b9;margin-top:-8px}
+:root{--tm-bg:#080d15;--tm-panel:#101a28;--tm-panel2:#142235;--tm-line:#26384d;--tm-muted:#8ea2b9;--tm-text:#eaf1f9;--tm-green:#18c58f;--tm-red:#ff657a}
+.stApp{background:radial-gradient(ellipse at 48% -18%,#1a3045 0%,#0b121d 45%,var(--tm-bg) 100%);color:var(--tm-text);font-family:'DM Sans',sans-serif}
+[data-testid="stHeader"]{background:rgba(8,13,21,.78);backdrop-filter:blur(12px)}
+[data-testid="stSidebar"]{background:linear-gradient(180deg,#0d1724,#09111b);border-right:1px solid var(--tm-line)}
+[data-testid="stSidebar"] [data-testid="stRadio"]>label{color:#91a6bf;font-size:.72rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+[data-testid="stSidebar"] [role="radiogroup"]{gap:5px}
+[data-testid="stSidebar"] [role="radiogroup"] label{padding:9px 11px;border-radius:9px;transition:background .15s ease}
+[data-testid="stSidebar"] [role="radiogroup"] label:hover{background:#17283b}
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p{color:var(--tm-muted)}
+.block-container{max-width:1500px;padding-top:2rem;padding-bottom:3rem}
+h1,h2,h3{font-family:'Space Grotesk',sans-serif;letter-spacing:-.035em;color:#f2f6fb}
+h1{font-size:2.35rem!important;font-weight:700!important}
+h2{font-size:1.65rem!important}
+h3{font-size:1.22rem!important}
+p,li{line-height:1.6}
+[data-testid="stMetric"]{background:linear-gradient(145deg,#17283b,#101a28);border:1px solid #2a4058;padding:17px 19px;border-radius:14px;box-shadow:0 10px 28px #0002;min-height:112px}
+[data-testid="stMetricLabel"]{color:#91a6bf!important;font-size:.78rem!important;font-weight:600!important}
+[data-testid="stMetricValue"]{color:#f3f7fc!important;font-family:'Space Grotesk',sans-serif}
+[data-testid="stMetricDelta"]{font-size:.82rem}
+.stButton>button,.stDownloadButton>button{border-radius:10px;border:1px solid #34516d;background:linear-gradient(135deg,#19334a,#14263a);color:#eaf3ff;font-weight:600;min-height:42px;transition:all .15s ease}
+.stButton>button:hover,.stDownloadButton>button:hover{border-color:var(--tm-green);color:#fff;background:#193a3a}
+.stButton>button[kind="primary"]{background:linear-gradient(135deg,#0e9f78,#087b61);border:1px solid #18c58f;color:white}
+[data-testid="stSelectbox"] label,[data-testid="stMultiSelect"] label,[data-testid="stRadio"] label,[data-testid="stCheckbox"] label{color:#b9c8d8;font-weight:600}
+[data-baseweb="select"]>div{background:#111e2d;border-color:#30465d;border-radius:10px}
+[data-testid="stDataFrame"],[data-testid="stPlotlyChart"]{border:1px solid var(--tm-line);border-radius:14px;overflow:hidden;background:#0d1723}
+[data-testid="stExpander"]{border:1px solid var(--tm-line);border-radius:12px;background:#101a28}
+[data-testid="stAlert"]{border-radius:12px}
+hr{border-color:#26364a;margin:1.4rem 0}
+.tm-kicker{color:var(--tm-green);font-size:.72rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;margin-bottom:.45rem}
+.tm-subtitle{color:#91a3b9;margin-top:-8px;font-size:1rem}
+.tm-topline{height:1px;background:linear-gradient(90deg,#18c58f66,transparent);margin:1rem 0 1.5rem}
+.tm-section{color:#8fa5bd;font-size:.72rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;margin:1.3rem 0 .45rem}
 </style>""", unsafe_allow_html=True)
 
 UNIVERSE = {
@@ -503,9 +522,9 @@ def analyse_news_with_ai(symbol, news_items, technical_context):
         raise RuntimeError("The AI model returned no structured analysis.")
     return json.loads(response.output_text)
 
-st.markdown("<div class=\"tm-kicker\">SMART MONEY • MARKET STRUCTURE • TECHNICAL RESEARCH</div>", unsafe_allow_html=True)
-st.title("TradeMind AI  ↗")
-st.markdown("<div class=\"tm-subtitle\">A chart-first workspace for Indian markets. Study price action, liquidity and structure — not just quotes.</div>", unsafe_allow_html=True)
+st.markdown("<div class=\"tm-kicker\">SMART MONEY &nbsp;·&nbsp; MARKET STRUCTURE &nbsp;·&nbsp; TECHNICAL RESEARCH</div>", unsafe_allow_html=True)
+st.title("TradeMind <span style='color:#18c58f'>AI</span>", anchor=False)
+st.markdown("<div class=\"tm-subtitle\">Your Indian-market research desk — price action, liquidity and structure in one workspace.</div><div class=\"tm-topline\"></div>", unsafe_allow_html=True)
 with st.sidebar:
     st.header("Workspace")
     page = st.radio("Navigate", ["Trade Setup", "Market Overview", "Stock Analysis", "Market Scanner", "Risk Calculator", "AI Analyst", "Methodology"])
