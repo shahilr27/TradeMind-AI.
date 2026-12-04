@@ -195,6 +195,20 @@ def detect_market_structure(df, swing_left=3, swing_right=3, displacement_atr=0.
 
     return out, zones
 
+def watchlist_bullishness(df):
+    """Relative technical ranking for the current watchlist; not a trade probability."""
+    if df is None or len(df) < 15:
+        return None
+    x = df.iloc[-1]
+    required = ["EMA20", "EMA50", "ATR14", "Close", "PriorHigh10", "PriorLow10"]
+    if any(pd.isna(x[k]) for k in required) or x.ATR14 <= 0:
+        return None
+    trend = np.tanh((float(x.EMA20) - float(x.EMA50)) / float(x.ATR14) * 2)
+    midpoint = (float(x.PriorHigh10) + float(x.PriorLow10)) / 2
+    range_position = np.tanh((float(x.Close) - midpoint) / float(x.ATR14) * 0.75)
+    return int(round(50 + 25 * trend + 25 * range_position))
+
+
 def inr(x):
     return f"₹{x:,.2f}" if pd.notna(x) else "—"
 
@@ -249,7 +263,7 @@ with st.sidebar:
 
 if page == "Trade Setup":
     st.subheader("Find a trade")
-    st.caption("Choose a stock and trading style. TradeMind will look for a clear opportunity — or tell you when it is better to wait.")
+    st.caption("Stocks are automatically ranked from most bullish to most bearish. Select one from the sidebar to see its trade plan.")
 
     style_col, instrument_col = st.columns(2)
     with style_col:
@@ -263,24 +277,44 @@ if page == "Trade Setup":
             "We need reliable live contract and pricing data before giving you an F&O trade plan."
         )
     else:
-        symbol_name = st.selectbox("Choose stock", list(UNIVERSE)[2:], key="trade_setup_symbol")
-        analyse = st.button("Analyse stock", type="primary", use_container_width=True)
+        if trading_style == "Intraday":
+            period, interval, interval_label = "5d", "5m", "5-minute candles"
+        else:
+            period, interval, interval_label = "1y", "1d", "daily candles"
 
-        if analyse:
-            with st.spinner("Checking the latest available market data..."):
-                if trading_style == "Intraday":
-                    setup_data = load_data(UNIVERSE[symbol_name], "5d", "5m")
-                    interval_label = "5-minute candles"
-                else:
-                    setup_data = load_data(UNIVERSE[symbol_name], "1y", "1d")
-                    interval_label = "daily candles"
+        # Rank every equity in the app's current curated watchlist.
+        ranked = []
+        with st.spinner("Ranking the watchlist..."):
+            for stock_name, ticker in list(UNIVERSE.items())[2:]:
+                stock_data = load_data(ticker, period, interval)
+                score = watchlist_bullishness(stock_data)
+                if score is not None:
+                    ranked.append((stock_name, score))
 
+        ranked.sort(key=lambda item: item[1], reverse=True)
+        if not ranked:
+            st.error("Couldn't load enough market data to rank the watchlist. Please try again.")
+        else:
+            st.sidebar.divider()
+            st.sidebar.subheader("Stock ranking")
+            st.sidebar.caption("Most bullish → most bearish · relative score, not a success probability")
+            score_map = {name: score for name, score in ranked}
+            selected_stock = st.sidebar.radio(
+                "Choose a stock",
+                options=[name for name, _ in ranked],
+                format_func=lambda name: f"{name}  ·  {score_map[name]}/100",
+                key="trade_setup_ranked_stock"
+            )
+            selected_score = score_map[selected_stock]
+            st.caption(f"Selected: **{selected_stock}** · Watchlist bullishness: **{selected_score}/100**")
+
+            setup_data = load_data(UNIVERSE[selected_stock], period, interval)
             if setup_data.empty:
-                st.error("Couldn't load market data just now. Please try again.")
+                st.error("Couldn't load market data for this stock just now.")
             else:
                 plan = build_equity_trade_plan(setup_data)
                 latest_time = plan.get("timestamp", setup_data.index[-1])
-                st.caption(f"{symbol_name} · {trading_style} · Latest available data: {latest_time}")
+                st.caption(f"{trading_style} · {interval_label} · Latest available data: {latest_time}")
 
                 if plan["status"] == "NO TRADE":
                     st.warning("### WAIT — No clear entry yet")
@@ -307,9 +341,7 @@ if page == "Trade Setup":
                 else:
                     st.success(f"### {plan['status']} — Trade setup found")
 
-                    # Heuristic setup-strength score: measures how clearly the
-                    # trend and breakout conditions align, not the probability
-                    # that the trade will be profitable.
+                    # Setup-strength score is a technical heuristic, not win probability.
                     x = setup_data.iloc[-1]
                     atr = float(x.ATR14)
                     trend_gap = abs(float(x.EMA20) - float(x.EMA50)) / atr
@@ -362,9 +394,6 @@ if page == "Trade Setup":
                         st.caption("The dial scores trend separation and breakout clearance relative to ATR. It is an unvalidated technical-strength heuristic, not a statistical confidence estimate or guarantee. The entry uses the latest available candle close; stop loss and targets are estimates, not guaranteed execution prices.")
 
                 st.caption("Market data comes from Yahoo Finance and may be delayed. Check the live price in Groww before making any decision. TradeMind does not place orders.")
-        else:
-            st.info("Select your preferences, then tap **Analyse stock** to get a simple trade decision.")
-
 elif page == "Market Overview":
     st.subheader("Market pulse")
     c1, c2 = st.columns(2)
