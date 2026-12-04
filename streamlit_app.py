@@ -502,131 +502,108 @@ if page == "Trade Setup":
     else:
         if trading_style == "Short Term":
             st.markdown("### 2–3 month stock outlook")
-            st.caption("Full NSE symbol universe · daily and weekly trend filters · recent stock and market headlines. This is a research shortlist, not a guaranteed forecast.")
-            st.info("The full-universe scan uses NSE's published equity symbol file and Yahoo Finance daily history. Some symbols may have no usable Yahoo data; the feed is not exchange-authorized or real-time.")
-            if st.button("Scan all NSE-listed stocks", type="primary", key="run_nse_short_scan"):
-                try:
-                    with st.spinner("Loading the current NSE-listed symbol universe..."):
-                        nse_symbols = load_nse_universe()["SYMBOL"].tolist()
-                    st.caption(f"Loaded {len(nse_symbols):,} NSE symbols. Scanning historical data in batches; this may take several minutes.")
-                    progress = st.progress(0)
-                    batches = [nse_symbols[i:i + 100] for i in range(0, len(nse_symbols), 100)]
-                    frames = []
-                    failed_batches = 0
-                    for batch_no, batch in enumerate(batches, start=1):
-                        try:
-                            batch_frame = download_nse_batch(tuple(batch))
-                            if not batch_frame.empty:
-                                frames.append(batch_frame)
-                        except Exception:
-                            failed_batches += 1
-                        progress.progress(batch_no / len(batches))
-                    scan = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
-                    if not scan.empty:
-                        scan = scan.sort_values("Score", ascending=False).reset_index(drop=True)
-                        st.session_state["nse_short_term_scan"] = scan
-                        st.session_state["nse_short_term_scan_count"] = len(nse_symbols)
-                        st.session_state["nse_short_term_failed_batches"] = failed_batches
-                    else:
-                        st.warning("Yahoo Finance returned no usable data for the NSE symbol list. Try again later.")
-                except Exception as exc:
-                    st.error(f"Couldn't load or scan the NSE universe: {exc}")
-            scan = st.session_state.get("nse_short_term_scan", pd.DataFrame())
-            if scan.empty:
-                st.info("Run the full NSE scan to build the current 2–3 month shortlist.")
-            else:
-                st.caption(f"Scanned {len(scan):,} stocks with usable one-year daily history from {st.session_state.get('nse_short_term_scan_count', len(scan)):,} NSE symbols. Failed data batches: {st.session_state.get('nse_short_term_failed_batches', 0)}.")
-                st.caption("Ranking score combines daily EMA alignment, 1-month and 3-month price momentum, and relative volume. It is a technical ranking, not a probability of profit.")
-                st.dataframe(
-                    scan.head(100).style.format({"Price": "₹{:,.2f}", "1M return %": "{:.2f}%", "3M return %": "{:.2f}%", "Volume ratio": "{:.2f}"}),
-                    use_container_width=True, hide_index=True
-                )
-                selected_short = st.selectbox("Choose a stock for detailed 2–3 month research", scan["Symbol"].tolist(), key="short_term_selected_stock")
-                detail = load_data(f"{selected_short}.NS", "1y", "1d")
-                if detail.empty:
-                    st.warning("Detailed daily history is unavailable for this stock.")
+            st.caption("Choose one NSE-listed equity to review its daily and weekly trends, price levels and recent news. Only the selected stock is analysed.")
+            try:
+                with st.spinner("Loading NSE-listed stock names..."):
+                    short_symbols = load_nse_universe()["SYMBOL"].tolist()
+                if not short_symbols:
+                    st.warning("The NSE stock list is currently empty. Please try again later.")
                 else:
-                    outlook = analyse_short_term_chart(detail)
-                    news = fetch_relevant_news(selected_short)
-                    st.divider()
-                    st.markdown(f"### {selected_short} · Short-term research")
-                    st.caption(f"Latest available daily candle: {outlook.get('as_of', detail.index[-1])}")
-                    if outlook["status"] == "INSUFFICIENT DATA":
-                        st.warning(outlook["reason"])
+                    selected_short = st.selectbox(
+                        "Select an NSE stock",
+                        short_symbols,
+                        index=short_symbols.index("RELIANCE") if "RELIANCE" in short_symbols else 0,
+                        key="short_term_selected_stock"
+                    )
+                    st.caption("Only the selected stock's price history and related headlines will be retrieved for this review.")
+                    with st.spinner(f"Reviewing {selected_short}..."):
+                        detail = load_data(f"{selected_short}.NS", "1y", "1d")
+                        news = fetch_relevant_news(selected_short)
+                    if detail.empty:
+                        st.warning(f"Daily price history is unavailable for {selected_short}. Try another stock or check again later.")
                     else:
-                        if outlook["status"] == "BUY CANDIDATE":
-                            st.success("### BUY CANDIDATE — positive daily and weekly alignment")
-                        elif outlook["status"] == "AVOID":
-                            st.error("### AVOID — broader trend is weak")
+                        outlook = analyse_short_term_chart(detail)
+                        st.divider()
+                        st.markdown(f"### {selected_short} · Short-term research")
+                        st.caption(f"Latest available daily candle: {outlook.get('as_of', detail.index[-1])}")
+                        if outlook["status"] == "INSUFFICIENT DATA":
+                            st.warning(outlook["reason"])
                         else:
-                            st.warning("### WATCH / HOLD — wait for confirmation")
-                        a, b, d, e = st.columns(4)
-                        a.metric("Latest price", inr(outlook["price"]))
-                        b.metric("2–3M target range", f"{inr(outlook['target_low'])} – {inr(outlook['target_high'])}")
-                        d.metric("Risk level / stop", inr(outlook["stop"]))
-                        e.metric("3-month high", inr(outlook["high60"]))
-                        st.write(f"**Chart view:** {outlook['reason']}")
-                        st.write(f"- Daily trend: {outlook['daily_trend']}")
-                        st.write(f"- Weekly trend: {outlook['weekly_trend']}")
-                        st.caption("Target range is a volatility/resistance-based scenario, not a valuation-derived fair value or promised return. Stop levels can be crossed on gaps.")
-                    st.markdown("#### AI news analyst")
-                    st.caption("AI interprets the retrieved headlines in context. It does not set or change technical prices, targets or stop levels.")
-                    if news.empty:
-                        st.warning("No recent headlines were retrieved. A news-based assessment cannot be produced for this stock.")
-                    else:
-                        st.write(f"Retrieved {len(news)} headlines from Google News RSS.")
-                        ai_key = f"short_ai_analysis::{selected_short}"
-                        if st.button("Analyse news with AI", type="primary", key=f"run_ai_news_{selected_short}"):
-                            api_key, _ = get_openai_settings()
-                            if not api_key:
-                                st.warning("AI is not connected yet. Add OPENAI_API_KEY in Streamlit Cloud → App settings → Secrets. Do not paste your API key into this chat or commit it to GitHub.")
+                            if outlook["status"] == "BUY CANDIDATE":
+                                st.success("### BUY CANDIDATE — positive daily and weekly alignment")
+                            elif outlook["status"] == "AVOID":
+                                st.error("### AVOID — broader trend is weak")
                             else:
-                                technical_context = {
-                                    "latest_price": round(float(outlook.get("price", 0)), 2),
-                                    "daily_trend": outlook.get("daily_trend", "Unavailable"),
-                                    "weekly_trend": outlook.get("weekly_trend", "Unavailable"),
-                                    "chart_status": outlook.get("status", "Unavailable"),
-                                    "chart_reason": outlook.get("reason", "Unavailable")
-                                }
-                                try:
-                                    with st.spinner("AI is reviewing the supplied headlines..."):
-                                        st.session_state[ai_key] = analyse_news_with_ai(
-                                            selected_short, news.to_dict("records"), technical_context
-                                        )
-                                except Exception as exc:
-                                    st.error(f"AI news analysis failed: {exc}")
-                        ai_result = st.session_state.get(ai_key)
-                        if ai_result:
-                            impact = ai_result["overall_impact"].replace("_", " ").title()
-                            st.markdown(f"**Overall news impact:** {impact} · **Evidence quality:** {ai_result['evidence_quality'].title()}")
-                            st.write(ai_result["summary"])
-                            if ai_result["event_types"]:
-                                st.write("**Event types:** " + " · ".join(ai_result["event_types"]))
-                            left_news, right_news = st.columns(2)
-                            with left_news:
-                                st.write("**Potential positive factors**")
-                                if ai_result["positive_factors"]:
-                                    for item in ai_result["positive_factors"]:
-                                        st.markdown(f"- {item}")
+                                st.warning("### WATCH / HOLD — wait for confirmation")
+                            a, b, d, e = st.columns(4)
+                            a.metric("Latest price", inr(outlook["price"]))
+                            b.metric("2–3M target range", f"{inr(outlook['target_low'])} – {inr(outlook['target_high'])}")
+                            d.metric("Risk level / stop", inr(outlook["stop"]))
+                            e.metric("3-month high", inr(outlook["high60"]))
+                            st.write(f"**Chart view:** {outlook['reason']}")
+                            st.write(f"- Daily trend: {outlook['daily_trend']}")
+                            st.write(f"- Weekly trend: {outlook['weekly_trend']}")
+                            st.caption("Target range is a volatility/resistance-based scenario, not a valuation-derived fair value or promised return. Stop levels can be crossed on gaps.")
+                        st.markdown("#### AI news analyst")
+                        st.caption("AI interprets the retrieved headlines in context. It does not set or change technical prices, targets or stop levels.")
+                        if news.empty:
+                            st.warning("No recent headlines were retrieved. A news-based assessment cannot be produced for this stock.")
+                        else:
+                            st.write(f"Retrieved {len(news)} headlines from Google News RSS.")
+                            ai_key = f"short_ai_analysis::{selected_short}"
+                            if st.button("Analyse news with AI", type="primary", key=f"run_ai_news_{selected_short}"):
+                                api_key, _ = get_openai_settings()
+                                if not api_key:
+                                    st.warning("AI is not connected yet. Add OPENAI_API_KEY in Streamlit Cloud → App settings → Secrets. Do not paste your API key into this chat or commit it to GitHub.")
                                 else:
-                                    st.caption("None clearly identified from these headlines.")
-                            with right_news:
-                                st.write("**Risks and uncertainties**")
-                                if ai_result["risk_factors"]:
-                                    for item in ai_result["risk_factors"]:
+                                    technical_context = {
+                                        "latest_price": round(float(outlook.get("price", 0)), 2),
+                                        "daily_trend": outlook.get("daily_trend", "Unavailable"),
+                                        "weekly_trend": outlook.get("weekly_trend", "Unavailable"),
+                                        "chart_status": outlook.get("status", "Unavailable"),
+                                        "chart_reason": outlook.get("reason", "Unavailable")
+                                    }
+                                    try:
+                                        with st.spinner("AI is reviewing the supplied headlines..."):
+                                            st.session_state[ai_key] = analyse_news_with_ai(
+                                                selected_short, news.to_dict("records"), technical_context
+                                            )
+                                    except Exception as exc:
+                                        st.error(f"AI news analysis failed: {exc}")
+                            ai_result = st.session_state.get(ai_key)
+                            if ai_result:
+                                impact = ai_result["overall_impact"].replace("_", " ").title()
+                                st.markdown(f"**Overall news impact:** {impact} · **Evidence quality:** {ai_result['evidence_quality'].title()}")
+                                st.write(ai_result["summary"])
+                                if ai_result["event_types"]:
+                                    st.write("**Event types:** " + " · ".join(ai_result["event_types"]))
+                                left_news, right_news = st.columns(2)
+                                with left_news:
+                                    st.write("**Potential positive factors**")
+                                    if ai_result["positive_factors"]:
+                                        for item in ai_result["positive_factors"]:
+                                            st.markdown(f"- {item}")
+                                    else:
+                                        st.caption("None clearly identified from these headlines.")
+                                with right_news:
+                                    st.write("**Risks and uncertainties**")
+                                    if ai_result["risk_factors"]:
+                                        for item in ai_result["risk_factors"]:
+                                            st.markdown(f"- {item}")
+                                    else:
+                                        st.caption("None clearly identified from these headlines.")
+                                if ai_result["key_findings"]:
+                                    st.write("**Key findings**")
+                                    for item in ai_result["key_findings"]:
                                         st.markdown(f"- {item}")
-                                else:
-                                    st.caption("None clearly identified from these headlines.")
-                            if ai_result["key_findings"]:
-                                st.write("**Key findings**")
-                                for item in ai_result["key_findings"]:
-                                    st.markdown(f"- {item}")
-                        st.caption("This AI assessment is limited to headline metadata supplied by Google News RSS; it does not read full articles, verify company filings or cover every market announcement. It is a research aid, not a trading signal.")
-                    st.markdown("#### News sources")
-                    if not news.empty:
-                        for _, item in news.iterrows():
-                            st.markdown(f"- **{item['Category']} · {item['Headline']}**  \\n  <small>{item['Source']} · {item['Published']} · [Read source]({item['URL']})</small>", unsafe_allow_html=True)
-                    st.caption("Coverage is limited to symbols with sufficient Yahoo Finance history and headlines returned by Google News RSS. It does not capture every NSE security or every market announcement.")
+                            st.caption("This AI assessment is limited to headline metadata supplied by Google News RSS; it does not read full articles, verify company filings or cover every market announcement. It is a research aid, not a trading signal.")
+                        st.markdown("#### News sources")
+                        if not news.empty:
+                            for _, item in news.iterrows():
+                                st.markdown(f"- **{item['Category']} · {item['Headline']}**  \\n  <small>{item['Source']} · {item['Published']} · [Read source]({item['URL']})</small>", unsafe_allow_html=True)
+                        st.caption("Coverage depends on available Yahoo Finance price history and headlines returned by Google News RSS. It may not include every company announcement.")
+            except Exception as exc:
+                st.error(f"Couldn't load the NSE stock list or complete this review: {exc}")
         else:
             if trading_style == "Intraday":
                 period, interval, interval_label = "5d", "5m", "5-minute candles"
