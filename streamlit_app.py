@@ -56,6 +56,95 @@ def load_data(symbol, period, interval="1d"):
     df["BearSweep"] = (df["High"] > df["PriorHigh10"]) & (df["Close"] < df["PriorHigh10"])
     return df
 
+
+def detect_market_structure(df, swing_left=3, swing_right=3, displacement_atr=0.8):
+    """Confirmed-pivot BOS/CHoCH and rule-based order-block candidates.
+    Pivot confirmation is delayed by swing_right bars to avoid look-ahead.
+    """
+    out = df.copy()
+    n = len(out)
+    out["SwingHigh"] = False
+    out["SwingLow"] = False
+    out["StructureEvent"] = ""
+    out["OBEvent"] = ""
+    zones = []
+    if n < swing_left + swing_right + 5:
+        return out, zones
+
+    highs = out["High"].to_numpy(dtype=float)
+    lows = out["Low"].to_numpy(dtype=float)
+    closes = out["Close"].to_numpy(dtype=float)
+    opens = out["Open"].to_numpy(dtype=float)
+    atrs = out["ATR14"].to_numpy(dtype=float)
+
+    last_high = None
+    last_low = None
+    trend = 0  # 1 bullish, -1 bearish, 0 not established
+    used_high = set()
+    used_low = set()
+
+    for i in range(swing_left + swing_right, n):
+        p = i - swing_right
+        left, right = p - swing_left, p + swing_right + 1
+        if highs[p] == np.max(highs[left:right]) and np.sum(highs[left:right] == highs[p]) == 1:
+            last_high = (p, highs[p])
+            out.iloc[i, out.columns.get_loc("SwingHigh")] = True
+        if lows[p] == np.min(lows[left:right]) and np.sum(lows[left:right] == lows[p]) == 1:
+            last_low = (p, lows[p])
+            out.iloc[i, out.columns.get_loc("SwingLow")] = True
+
+        broke_high = last_high is not None and closes[i] > last_high[1] and last_high[0] not in used_high
+        broke_low = last_low is not None and closes[i] < last_low[1] and last_low[0] not in used_low
+
+        direction = 1 if broke_high else (-1 if broke_low else 0)
+        if direction == 0:
+            continue
+
+        pivot = last_high if direction == 1 else last_low
+        if direction == 1:
+            used_high.add(pivot[0])
+        else:
+            used_low.add(pivot[0])
+
+        event = ("CHoCH" if trend == -direction else "BOS") if trend != 0 else "BOS"
+        side = "Bullish" if direction == 1 else "Bearish"
+        out.iloc[i, out.columns.get_loc("StructureEvent")] = f"{side} {event}"
+        trend = direction
+
+        # Find the last opposing candle after the broken swing and before
+        # the structural-break candle. Require meaningful body displacement.
+        candidates = range(pivot[0] + 1, i)
+        opposing = [j for j in candidates
+                    if (closes[j] < opens[j] if direction == 1 else closes[j] > opens[j])]
+        atr = atrs[i]
+        body = abs(closes[i] - opens[i])
+        if opposing and np.isfinite(atr) and atr > 0 and body >= displacement_atr * atr:
+            ob_idx = opposing[-1]
+            zone = {
+                "direction": side,
+                "start_index": ob_idx,
+                "break_index": i,
+                "low": float(lows[ob_idx]),
+                "high": float(highs[ob_idx]),
+                "created_at": out.index[i],
+                "source_at": out.index[ob_idx],
+                "status": "Active",
+                "event": event
+            }
+            # Evaluate only candles after the zone was created.
+            for j in range(i + 1, n):
+                overlaps = lows[j] <= zone["high"] and highs[j] >= zone["low"]
+                invalid = closes[j] < zone["low"] if direction == 1 else closes[j] > zone["high"]
+                if invalid:
+                    zone["status"] = "Invalidated"
+                    break
+                if overlaps:
+                    zone["status"] = "Mitigated"
+            zones.append(zone)
+            out.iloc[i, out.columns.get_loc("OBEvent")] = f"{side} OB"
+
+    return out, zones
+
 def inr(x):
     return f"₹{x:,.2f}" if pd.notna(x) else "—"
 
@@ -103,6 +192,7 @@ elif page == "Stock Analysis":
     if d.empty:
         st.error("No data returned for this ticker. Try again later.")
     else:
+        d, ob_zones = detect_market_structure(d)
         x = d.iloc[-1]
         a,b,c,e = st.columns(4)
         a.metric("Last close", inr(x.Close))
@@ -113,6 +203,23 @@ elif page == "Stock Analysis":
         fig.add_trace(go.Candlestick(x=d.index, open=d.Open, high=d.High, low=d.Low, close=d.Close, name="Price"))
         fig.add_trace(go.Scatter(x=d.index, y=d.EMA20, name="EMA 20"))
         fig.add_trace(go.Scatter(x=d.index, y=d.EMA50, name="EMA 50"))
+        # Structure labels are placed on the confirmation candle, not the
+        # earlier pivot candle, so the chart does not imply advance knowledge.
+        events = d[d["StructureEvent"] != ""]
+        for ts, event_row in events.iterrows():
+            bullish = event_row["StructureEvent"].startswith("Bullish")
+            fig.add_annotation(x=ts, y=event_row["High"] if bullish else event_row["Low"],
+                text=event_row["StructureEvent"], showarrow=True,
+                arrowhead=2, ax=0, ay=-35 if bullish else 35,
+                font=dict(size=10, color="#18c58f" if bullish else "#ff657a"))
+        show_obs = st.checkbox("Show order-block candidates", value=True)
+        if show_obs:
+            for zone in ob_zones:
+                color = "#18c58f" if zone["direction"] == "Bullish" else "#ff657a"
+                fig.add_hrect(y0=zone["low"], y1=zone["high"],
+                    x0=d.index[zone["start_index"]], x1=d.index[-1],
+                    fillcolor=color, opacity=.12, line_color=color,
+                    annotation_text=f'{zone["direction"]} OB · {zone["status"]}')
         show_liquidity = st.checkbox("Show liquidity levels", value=True)
         show_fvg = st.checkbox("Show Fair Value Gap candidates", value=True)
         if show_liquidity and len(d) >= 12:
@@ -138,6 +245,22 @@ elif page == "Stock Analysis":
         st.plotly_chart(fig, use_container_width=True)
         st.caption(f"Showing {chart_view} · {chart_interval} candles · Yahoo Finance history and interval availability may be limited.")
         st.markdown("### Market structure & liquidity")
+        recent_events = d[d["StructureEvent"] != ""].tail(8)
+        if recent_events.empty:
+            st.info("No confirmed BOS/CHoCH event in the loaded history using 3-left / 3-right swing pivots.")
+        else:
+            st.dataframe(recent_events[["Close", "StructureEvent"]].rename(
+                columns={"StructureEvent": "Confirmed event"}), use_container_width=True)
+        if ob_zones:
+            ob_frame = pd.DataFrame([{
+                "Direction": z["direction"], "Created": z["created_at"],
+                "Zone low": z["low"], "Zone high": z["high"],
+                "Break type": z["event"], "Status": z["status"]
+            } for z in ob_zones[-10:]])
+            st.markdown("#### Order-block candidates")
+            st.dataframe(ob_frame, use_container_width=True)
+        else:
+            st.info("No order-block candidate passed the opposing-candle and ATR displacement rules.")
         st.write("Trend filter:", "Bullish EMA alignment" if x.EMA20 > x.EMA50 else "Bearish EMA alignment")
         if x.BullSweep:
             st.success("Potential sell-side liquidity sweep: price traded below the previous 10-bar low and closed back above it.")
@@ -145,7 +268,7 @@ elif page == "Stock Analysis":
             st.warning("Potential buy-side liquidity sweep: price traded above the previous 10-bar high and closed back below it.")
         else:
             st.info("No 10-bar liquidity sweep detected on the latest candle.")
-        st.caption("Liquidity and gap zones are OHLC-based candidates, not verified institutional order flow. BOS/CHoCH and order-block detection are planned next.")
+        st.caption("BOS/CHoCH use confirmed 3-left/3-right swing pivots and candle closes beyond prior swings. Order blocks use the last opposing candle before a break with displacement of at least 0.8 ATR. Zones are heuristic candidates, not verified institutional orders.")
 
 elif page == "Market Scanner":
     st.subheader("Daily watchlist scanner")
@@ -211,6 +334,8 @@ else:
 - Daily OHLCV for a small, curated Indian-market watchlist.
 - EMA 20/50 trend context and ATR(14).
 - A simple prior 10-bar high/low liquidity-sweep heuristic.
+- BOS/CHoCH from confirmed 3-left/3-right swing pivots; breaks require a candle close beyond the prior confirmed swing.
+- Order-block candidates: last opposing candle between broken swing and break candle, with break-candle body at least 0.8 ATR; zones are tracked as active, mitigated or invalidated.
 - Scanner, chart and position-sizing calculator.
 - Rule-based research summary (not a generative AI model).
 
