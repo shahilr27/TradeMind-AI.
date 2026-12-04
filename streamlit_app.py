@@ -424,9 +424,14 @@ def analyse_short_term_chart(df):
     stop = min(low20, close - 2.5 * atr)
     if stop >= close:
         stop = close - 2.5 * atr
+    risk_per_share = close - stop
+    rr_target1 = (target1 - close) / risk_per_share if risk_per_share > 0 else None
+    rr_target2 = (target2 - close) / risk_per_share if risk_per_share > 0 else None
     return {
         "status": status, "price": close, "target1": target1,
         "target2": target2, "stop": stop, "reason": reason,
+        "risk_per_share": risk_per_share,
+        "rr_target1": rr_target1, "rr_target2": rr_target2,
         "daily_trend": "Bullish" if close > ema20 > ema50 else "Mixed / bearish",
         "weekly_trend": "Bullish" if weekly["Close"].iloc[-1] > w10 > w20 else "Mixed / bearish",
         "as_of": df.index[-1], "high60": high60, "low20": low20
@@ -592,6 +597,16 @@ if page == "Trade Setup":
                             d.metric("Second Target", inr(outlook["target2"]))
                             e.metric("Stop Loss", inr(outlook["stop"]))
                             g.metric("3-month high", inr(outlook["high60"]))
+                            st.markdown("#### Risk / reward")
+                            rr1_col, rr2_col = st.columns(2)
+                            rr1_text = f"{outlook['rr_target1']:.2f} : 1" if outlook["rr_target1"] is not None else "N/A"
+                            rr2_text = f"{outlook['rr_target2']:.2f} : 1" if outlook["rr_target2"] is not None else "N/A"
+                            rr1_col.metric("First Target · R:R", rr1_text)
+                            rr2_col.metric("Second Target · R:R", rr2_text)
+                            if outlook["status"] == "BUY CANDIDATE":
+                                st.caption(f"Calculated from latest price {inr(outlook['price'])} as the assumed entry, with {inr(outlook['risk_per_share'])} risk per share to the stop loss.")
+                            else:
+                                st.caption("Illustrative risk/reward only — this stock is not currently a confirmed BUY setup. Ratios use the latest price as assumed entry.")
                             st.write(f"**Chart view:** {outlook['reason']}")
                             st.write(f"- Daily trend: {outlook['daily_trend']}")
                             st.write(f"- Weekly trend: {outlook['weekly_trend']}")
