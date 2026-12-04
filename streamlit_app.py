@@ -1003,9 +1003,9 @@ if page == "Trade Setup":
     # Put current trade guidance and its historical evidence together on one screen.
     if instrument_type == "Equity" and trade_setup_backtest_data is not None and not trade_setup_backtest_data.empty:
         st.divider()
-        st.markdown("### Strategy history for this stock and trading style")
-        st.caption("This automatically tests the same long-entry rule against the available history. It is supporting evidence, not a forecast or a guarantee.")
-        with st.spinner("Checking how the strategy performed on this stock's available history..."):
+        st.markdown("### Past performance of this strategy")
+        st.caption("A historical simulation of this strategy on the selected stock and trading style. It shows what happened in the past, not what will happen next.")
+        with st.spinner("Checking past performance..."):
             history_trades, history_equity, history_error = run_equity_backtest(
                 trade_setup_backtest_data, initial_capital=100000,
                 risk_pct=1.0, max_allocation_pct=25.0, cost_bps=10.0
@@ -1016,41 +1016,44 @@ if page == "Trade Setup":
             history_count = len(history_trades)
             history_wins = int((history_trades["Net P&L"] > 0).sum())
             history_win_rate = history_wins / history_count * 100 if history_count else 0.0
-            history_profit = float(history_trades["Net P&L"].sum())
-            history_gross_wins = float(history_trades.loc[history_trades["Net P&L"] > 0, "Net P&L"].sum())
-            history_gross_losses = abs(float(history_trades.loc[history_trades["Net P&L"] < 0, "Net P&L"].sum()))
-            history_pf = history_gross_wins / history_gross_losses if history_gross_losses else (float("inf") if history_gross_wins else 0.0)
+            history_profit = float(history_trades["Net P&L"].sum()) if history_count else 0.0
             if not history_equity.empty:
                 history_peaks = history_equity["Equity"].cummax()
                 history_dd = float(((history_equity["Equity"] / history_peaks - 1) * 100).min())
             else:
                 history_dd = 0.0
-            hm = st.columns(5)
-            hm[0].metric("Historical trades", f"{history_count}")
-            hm[1].metric("Win rate", f"{history_win_rate:.1f}%")
-            hm[2].metric("Net P&L", inr(history_profit))
-            hm[3].metric("Profit factor", f"{history_pf:.2f}" if np.isfinite(history_pf) else "∞")
-            hm[4].metric("Max drawdown", f"{history_dd:.2f}%")
-            if history_count < 20:
-                st.warning("Small sample: fewer than 20 historical trades. Treat these statistics as preliminary, not reliable evidence.")
-            elif history_pf <= 1 or history_profit <= 0:
-                st.warning("This historical test has not shown a positive net result after estimated costs. Be cautious with fresh signals.")
+
+            hm = st.columns(4)
+            hm[0].metric("Past trades", f"{history_count}")
+            hm[1].metric("Win rate", f"{history_win_rate:.1f}%" if history_count else "—")
+            hm[2].metric("Net profit / loss", inr(history_profit))
+            hm[3].metric("Biggest account decline", f"{abs(history_dd):.1f}%")
+
+            if history_count == 0:
+                st.info("No completed trades were found in the available history, so there is not enough data to judge this strategy.")
+            elif history_count < 20:
+                st.warning("Too few past trades to draw a reliable conclusion. Treat this result as preliminary.")
+            elif history_profit > 0:
+                st.success("Historically profitable in this simulation. That is not a guarantee of future profits.")
             else:
-                st.success("The historical simulation was net positive after estimated costs. This is encouraging, but does not establish future profitability.")
-            with st.expander("See historical trades and equity curve"):
+                st.warning("Historically unprofitable in this simulation after estimated costs. Be cautious with new signals.")
+
+            with st.expander("How was this calculated?"):
+                st.write("TradeMind replayed its entry and exit rules over the available historical candles, starting with ₹1,00,000 and applying estimated trading costs.")
+                st.caption("Win rate = percentage of simulated trades that made a profit. Net profit/loss = total result after estimated costs. Biggest account decline = the largest fall from a previous account-value peak.")
                 hist_curve = go.Figure()
                 hist_curve.add_trace(go.Scatter(
                     x=history_equity["Date"], y=history_equity["Equity"],
-                    mode="lines", name="Simulated equity",
+                    mode="lines", name="Simulated account value",
                     line=dict(width=2, color="#18c58f")
                 ))
                 hist_curve.update_layout(template="plotly_dark", height=260,
                     paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(10,17,27,.55)",
                     margin=dict(l=12, r=12, t=15, b=10),
-                    xaxis_title="Exit date", yaxis_title="Simulated equity (₹)")
+                    xaxis_title="Date", yaxis_title="Simulated account value (₹)")
                 st.plotly_chart(hist_curve, use_container_width=True, config={"displayModeBar": False})
                 st.dataframe(history_trades, use_container_width=True)
-            st.caption("Important: this historical engine tests long-only entries, even when the live setup can display SELL. It uses Yahoo Finance data, estimated costs and simplified fills; it does not validate short trades or guarantee that a live order will fill at these prices.")
+                st.caption("This is a simplified, long-only historical test using Yahoo Finance data and estimated costs. It does not test SELL trades, include every real-world trading cost, or guarantee that live orders would fill at simulated prices.")
 
 elif page == "Backtesting":
     # Match Trade Setup: results on the left, all controls stacked in one right column.
