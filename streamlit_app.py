@@ -719,12 +719,8 @@ if page == "Trade Setup":
             index=trade_setup_symbols.index("RELIANCE") if "RELIANCE" in trade_setup_symbols else 0,
             key="trade_setup_stock_selector"
         )
-        st.caption("The selected stock applies to every trading style.")
         if trading_style == "Short Term":
-            st.divider()
-            st.markdown("### 2–3 month stock outlook")
-            st.caption("Review daily and weekly trends, price levels and recent news for the selected NSE-listed equity.")
-            st.caption("Only this stock's price history and related headlines will be retrieved.")
+            st.caption("2–3 month outlook")
 
     with main_col:
         if instrument_type != "Equity":
@@ -845,17 +841,16 @@ if page == "Trade Setup":
                                     st.caption(f"Calculated from latest price {inr(outlook['price'])} as the assumed entry, with {inr(outlook['risk_per_share'])} risk per share to the stop loss.")
                                 else:
                                     st.caption("Illustrative risk/reward only — this stock is not currently a confirmed BUY setup. Ratios use the latest price as assumed entry.")
-                                st.write(f"**Chart view:** {outlook['reason']}")
-                                st.write(f"- Daily trend: {outlook['daily_trend']}")
-                                st.write(f"- Weekly trend: {outlook['weekly_trend']}")
-                                st.caption("Targets are volatility/resistance-based scenarios, not guaranteed returns or valuation-derived fair values. Stop levels can be crossed on gaps.")
-                            st.markdown("#### AI news analyst")
-                            st.caption("AI interprets the retrieved headlines in context. It does not set or change technical prices, targets or stop levels.")
-                            if news.empty:
-                                st.warning("No recent headlines were retrieved. A news-based assessment cannot be produced for this stock.")
-                            else:
-                                st.write(f"Retrieved {len(news)} headlines from Google News RSS.")
-                                ai_key = f"short_ai_analysis::{selected_short}"
+                                with st.expander("Why this decision?"):
+                                    st.write(outlook["reason"])
+                                    st.write(f"Daily trend: {outlook['daily_trend']} · Weekly trend: {outlook['weekly_trend']}")
+                                    st.caption("Targets are estimates based on price volatility and resistance. Prices can gap through stop-loss levels.")
+                            with st.expander("News check", expanded=False):
+                                st.caption("News is supporting context only; it does not change the calculated entry, targets or stop-loss.")
+                                if news.empty:
+                                    st.caption("No recent headlines were found.")
+                                else:
+                                    ai_key = f"short_ai_analysis::{selected_short}"
                                 if st.button("Analyse news with AI", type="primary", key=f"run_ai_news_{selected_short}"):
                                     api_key, _ = get_openai_settings()
                                     if not api_key:
@@ -901,12 +896,11 @@ if page == "Trade Setup":
                                         st.write("**Key findings**")
                                         for item in ai_result["key_findings"]:
                                             st.markdown(f"- {item}")
-                                st.caption("This AI assessment is limited to headline metadata supplied by Google News RSS; it does not read full articles, verify company filings or cover every market announcement. It is a research aid, not a trading signal.")
-                            st.markdown("#### News sources")
-                            if not news.empty:
-                                for _, item in news.iterrows():
-                                    st.markdown(f"- **{item['Category']} · {item['Headline']}**  \\n  <small>{item['Source']} · {item['Published']} · [Read source]({item['URL']})</small>", unsafe_allow_html=True)
-                            st.caption("Coverage depends on available Yahoo Finance price history and headlines returned by Google News RSS. It may not include every company announcement.")
+                                st.caption("Headline-based summary only; full articles and company filings are not independently verified.")
+                                if not news.empty:
+                                    with st.expander(f"View {len(news)} news headlines and sources"):
+                                        for _, item in news.iterrows():
+                                            st.markdown(f"- **{item['Category']} · {item['Headline']}**  \\n  <small>{item['Source']} · {item['Published']} · [Read source]({item['URL']})</small>", unsafe_allow_html=True)
                 except Exception as exc:
                     st.error(f"Couldn't load the NSE stock list or complete this review: {exc}")
             else:
