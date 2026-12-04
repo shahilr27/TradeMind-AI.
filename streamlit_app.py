@@ -567,9 +567,6 @@ with st.sidebar:
         st.caption("Market data is sourced through Yahoo Finance/yfinance and is not an exchange-authorized real-time feed.")
 
 if page == "Trade Setup":
-    st.subheader("Find a trade")
-    st.caption("Choose your trading style, instrument and stock below. The same stock selection applies to every trading style.")
-
     try:
         with st.spinner("Loading NSE stock list..."):
             trade_setup_symbols = load_nse_universe()["SYMBOL"].tolist()
@@ -578,8 +575,10 @@ if page == "Trade Setup":
     if not trade_setup_symbols:
         trade_setup_symbols = sorted(set(list(UNIVERSE.keys())[2:]))
 
-    # Compact, single-row controls on the Trade Setup page.
-    style_col, instrument_col, stock_col = st.columns([1.0, 0.9, 1.45], gap="small")
+    # Keep all selectors and the section heading together on one compact row.
+    style_col, instrument_col, stock_col, heading_col = st.columns(
+        [1.0, 0.9, 1.45, 0.85], gap="small"
+    )
     with style_col:
         trading_style = st.selectbox(
             "Trading style", ["Intraday", "Swing", "Short Term"], index=2,
@@ -596,6 +595,13 @@ if page == "Trade Setup":
             index=trade_setup_symbols.index("RELIANCE") if "RELIANCE" in trade_setup_symbols else 0,
             key="trade_setup_stock_selector"
         )
+    with heading_col:
+        st.markdown(
+            "<div style='padding-top: 27px; font-size: 1.05rem; font-weight: 650; "
+            "white-space: nowrap;'>Find a trade</div>",
+            unsafe_allow_html=True
+        )
+    st.caption("Choose your trading style, instrument and stock. The same stock selection applies to every trading style.")
 
     if instrument_type != "Equity":
         st.info(
