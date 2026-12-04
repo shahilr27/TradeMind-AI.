@@ -73,13 +73,44 @@ def add_indicators(df):
 
 
 @st.cache_data(ttl=300, show_spinner=False)
+def validate_ohlcv_data(df):
+    """Normalize and reject malformed OHLCV rows before indicators are calculated."""
+    needed = ["Open", "High", "Low", "Close", "Volume"]
+    if df is None or df.empty:
+        return pd.DataFrame()
+    clean = df.copy()
+    clean.columns = [str(c).title() for c in clean.columns]
+    clean = clean.loc[:, ~pd.Index(clean.columns).duplicated(keep="first")]
+    if not all(c in clean.columns for c in needed):
+        return pd.DataFrame()
+    try:
+        clean.index = pd.to_datetime(clean.index, errors="coerce")
+        clean = clean.loc[~clean.index.isna()].sort_index()
+        clean = clean.loc[~clean.index.duplicated(keep="last")]
+        for col in needed:
+            clean[col] = pd.to_numeric(clean[col], errors="coerce")
+        clean = clean.replace([np.inf, -np.inf], np.nan).dropna(subset=needed)
+        valid = (
+            (clean[["Open", "High", "Low", "Close"]] > 0).all(axis=1)
+            & (clean["Volume"] >= 0)
+            & (clean["High"] >= clean["Low"])
+            & (clean["High"] >= clean[["Open", "Close"]].max(axis=1))
+            & (clean["Low"] <= clean[["Open", "Close"]].min(axis=1))
+        )
+        return clean.loc[valid, needed].copy()
+    except Exception:
+        return pd.DataFrame()
+
+
+@st.cache_data(ttl=300, show_spinner=False)
 def load_data(symbol, period, interval="1d"):
     needed = ["Open", "High", "Low", "Close", "Volume"]
-    df = yf.download(symbol, period=period, interval=interval, auto_adjust=True, progress=False)
+    try:
+        df = yf.download(symbol, period=period, interval=interval, auto_adjust=True, progress=False)
+    except Exception:
+        df = pd.DataFrame()
 
-    # yfinance can return either (Price, Ticker) or (Ticker, Price)
-    # MultiIndex columns. Select the requested ticker when present, then
-    # normalize the OHLCV field names before validating the response.
+    # yfinance can return either (Price, Ticker) or (Ticker, Price) MultiIndex columns.
     if df is not None and not df.empty and isinstance(df.columns, pd.MultiIndex):
         selected = None
         for level in range(df.columns.nlevels):
@@ -99,23 +130,18 @@ def load_data(symbol, period, interval="1d"):
             if price_level is not None:
                 df.columns = df.columns.get_level_values(price_level)
             else:
-                return pd.DataFrame()
+                df = pd.DataFrame()
 
     if df is None or df.empty:
-        # Single-ticker history is a useful fallback when download() returns
-        # an empty response or an unexpected column layout.
         try:
             df = yf.Ticker(symbol).history(period=period, interval=interval, auto_adjust=True)
         except Exception:
             return pd.DataFrame()
 
-    if df is None or df.empty:
+    clean = validate_ohlcv_data(df)
+    if clean.empty:
         return pd.DataFrame()
-    df.columns = [str(c).title() for c in df.columns]
-    df = df.loc[:, ~pd.Index(df.columns).duplicated(keep="first")]
-    if not all(c in df.columns for c in needed):
-        return pd.DataFrame()
-    return add_indicators(df[needed].dropna().copy())
+    return add_indicators(clean)
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -581,7 +607,14 @@ if page == "Trade Setup":
                         outlook = analyse_short_term_chart(detail)
                         st.divider()
                         st.markdown(f"### {selected_short} · Short-term research")
-                        st.caption(f"Latest available daily candle: {outlook.get('as_of', detail.index[-1])}")
+                        latest_candle = pd.Timestamp(outlook.get("as_of", detail.index[-1]))
+                        st.caption(f"Latest available daily candle: {latest_candle.strftime('%d %b %Y')} · Source: Yahoo Finance")
+                        age_days = (pd.Timestamp.now(tz=latest_candle.tz) - latest_candle).days if latest_candle.tz is not None else (pd.Timestamp.now().normalize() - latest_candle.normalize()).days
+                        if age_days > 5:
+                            st.error(f"Market data may be stale: the latest candle is {age_days} days old. Do not rely on this analysis until fresh data is available.")
+                        elif age_days > 3:
+                            st.warning(f"Latest candle is {age_days} days old. Check the exchange calendar and verify the current price before acting.")
+                        st.caption("Data quality checks: duplicate timestamps, missing OHLCV values, invalid prices and inconsistent candle ranges are filtered before analysis.")
                         if outlook["status"] == "INSUFFICIENT DATA":
                             st.warning(outlook["reason"])
                         else:
