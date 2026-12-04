@@ -244,6 +244,12 @@ elif page == "Stock Analysis":
         index=1,
         help="Choose the duration represented by each candle. Intraday history is limited by Yahoo Finance."
     )
+    chart_overlays = st.multiselect(
+        "Chart overlays",
+        options=["BOS", "CHoCH", "Order Block"],
+        default=[],
+        help="Tick the market-structure labels and zones you want displayed on the chart."
+    )
     d, actual_period, history_limited = load_stock_analysis_data(
         UNIVERSE[name], chart_view, candle_choice
     )
@@ -268,15 +274,19 @@ elif page == "Stock Analysis":
         fig.add_trace(go.Scatter(x=d.index, y=d.EMA50, name="EMA 50"))
         # Structure labels are placed on the confirmation candle, not the
         # earlier pivot candle, so the chart does not imply advance knowledge.
-        events = d[d["StructureEvent"] != ""]
-        for ts, event_row in events.iterrows():
-            bullish = event_row["StructureEvent"].startswith("Bullish")
-            fig.add_annotation(x=ts, y=event_row["High"] if bullish else event_row["Low"],
-                text=event_row["StructureEvent"], showarrow=True,
-                arrowhead=2, ax=0, ay=-35 if bullish else 35,
-                font=dict(size=10, color="#18c58f" if bullish else "#ff657a"))
-        show_obs = st.checkbox("Show order-block candidates", value=True)
-        if show_obs:
+        if "BOS" in chart_overlays or "CHoCH" in chart_overlays:
+            events = d[d["StructureEvent"] != ""]
+            for ts, event_row in events.iterrows():
+                event_text = event_row["StructureEvent"]
+                event_type = "CHoCH" if "CHoCH" in event_text else "BOS"
+                if event_type not in chart_overlays:
+                    continue
+                bullish = event_text.startswith("Bullish")
+                fig.add_annotation(x=ts, y=event_row["High"] if bullish else event_row["Low"],
+                    text=event_text, showarrow=True,
+                    arrowhead=2, ax=0, ay=-35 if bullish else 35,
+                    font=dict(size=10, color="#18c58f" if bullish else "#ff657a"))
+        if "Order Block" in chart_overlays:
             for zone in ob_zones:
                 color = "#18c58f" if zone["direction"] == "Bullish" else "#ff657a"
                 fig.add_hrect(y0=zone["low"], y1=zone["high"],
