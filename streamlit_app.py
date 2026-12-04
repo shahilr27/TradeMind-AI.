@@ -66,14 +66,14 @@ def load_stock_analysis_data(symbol, history_choice, candle_choice):
     # Yahoo Finance limits intraday history. Fetch a supported base interval,
     # then aggregate 10-minute and multi-hour bars locally.
     settings = {
-        "1m":  ("1m",  "7d",   "1min",  "7d"),
-        "5m":  ("5m",  "60d",  "5min",  "60d"),
-        "10m": ("5m",  "60d",  "10min", "60d"),
-        "30m": ("30m", "60d",  "30min", "60d"),
-        "1hr": ("1h",  "730d", "1h",    "730d"),
-        "2hr": ("1h",  "730d", "2h",    "730d"),
-        "5hr": ("1h",  "730d", "5h",    "730d"),
-        "10hr":("1h",  "730d", "10h",   "730d"),
+        "1m":  ("1m",  "5d",   "1min",  "5d"),
+        "5m":  ("5m",  "1mo",  "5min",  "1mo"),
+        "10m": ("5m",  "1mo",  "10min", "1mo"),
+        "30m": ("30m", "1mo",  "30min", "1mo"),
+        "1hr": ("1h",  "2y",   "1h",    "2y"),
+        "2hr": ("1h",  "2y",   "2h",    "2y"),
+        "5hr": ("1h",  "2y",   "5h",    "2y"),
+        "10hr":("1h",  "2y",   "10h",   "2y"),
     }
     base_interval, max_period, rule, _ = settings[candle_choice]
     requested_period = {
@@ -82,7 +82,7 @@ def load_stock_analysis_data(symbol, history_choice, candle_choice):
     }[history_choice]
     period_days = {"1d": 1, "5d": 5, "1mo": 30, "1y": 365,
                    "3y": 1095, "5y": 1825, "max": 99999}
-    max_days = {"7d": 7, "60d": 60, "730d": 730}[max_period]
+    max_days = {"5d": 5, "1mo": 30, "2y": 730}[max_period]
     fetch_period = requested_period if period_days[requested_period] <= max_days else max_period
 
     df = yf.download(symbol, period=fetch_period, interval=base_interval,
