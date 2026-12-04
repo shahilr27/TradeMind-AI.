@@ -28,10 +28,11 @@ h1{font-size:2.35rem!important;font-weight:700!important}
 h2{font-size:1.65rem!important}
 h3{font-size:1.22rem!important}
 p,li{line-height:1.6}
-[data-testid="stMetric"]{background:linear-gradient(145deg,#17283b,#101a28);border:1px solid #2a4058;padding:17px 19px;border-radius:14px;box-shadow:0 10px 28px #0002;min-height:112px}
-[data-testid="stMetricLabel"]{color:#91a6bf!important;font-size:.78rem!important;font-weight:600!important}
-[data-testid="stMetricValue"]{color:#f3f7fc!important;font-family:'Space Grotesk',sans-serif}
-[data-testid="stMetricDelta"]{font-size:.82rem}
+[data-testid="stMetric"]{background:linear-gradient(145deg,#17283b,#101a28);border:1px solid #2a4058;padding:12px 10px;border-radius:14px;box-shadow:0 10px 28px #0002;min-height:104px;container-type:inline-size;min-width:0}
+[data-testid="stMetricLabel"]{color:#91a6bf!important;font-size:clamp(.58rem,6.5cqi,.78rem)!important;font-weight:600!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+[data-testid="stMetricValue"]{color:#f3f7fc!important;font-family:'Space Grotesk',sans-serif;min-width:0;overflow:visible}
+[data-testid="stMetricValue"] div{font-size:clamp(.68rem,11cqi,1.35rem)!important;white-space:nowrap;letter-spacing:-.045em;line-height:1.2}
+[data-testid="stMetricDelta"]{font-size:.72rem}
 .stButton>button,.stDownloadButton>button{border-radius:10px;border:1px solid #34516d;background:linear-gradient(135deg,#19334a,#14263a);color:#eaf3ff;font-weight:600;min-height:42px;transition:all .15s ease}
 .stButton>button:hover,.stDownloadButton>button:hover{border-color:var(--tm-green);color:#fff;background:#193a3a}
 .stButton>button[kind="primary"]{background:linear-gradient(135deg,#0e9f78,#087b61);border:1px solid #18c58f;color:white}
