@@ -613,7 +613,7 @@ if page == "Trade Setup":
             st.markdown("#### Stock ranking")
             st.caption("Most bullish ↓ bearish")
             if short_ranked:
-                st.markdown("\\n".join(f"{i}. **{name}**" for i, name in enumerate(short_ranked, 1)))
+                st.markdown("\n".join(f"{i}. **{name}**" for i, name in enumerate(short_ranked, 1)))
             else:
                 st.warning("The shortlist ranking is unavailable because enough recent price data could not be loaded.")
             st.divider()
