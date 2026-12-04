@@ -348,4 +348,12 @@ else:
 """)
     st.warning("Educational research software only. Not investment advice.")
 st.divider()
+st.markdown(
+    """<div style="color:#7f8b9b;font-size:0.76rem;font-style:italic;line-height:1.65;">
+    <b>BOS</b> — Break of Structure: price closes beyond a previous swing high or low.
+    &nbsp;·&nbsp; <b>CHoCH</b> — Change of Character: a structural break against the prior trend, hinting at a possible shift.
+    <br><b>Order Block (OB)</b> — the last opposing candle before a strong move that breaks market structure; a candidate zone, not proof of institutional orders.
+    </div>""",
+    unsafe_allow_html=True
+)
 st.caption("TradeMind AI • Prototype v1.1 • Verify all data and signals independently.")
