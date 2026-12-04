@@ -240,62 +240,87 @@ st.markdown("<div class=\"tm-subtitle\">A chart-first workspace for Indian marke
 with st.sidebar:
     st.header("Workspace")
     page = st.radio("Navigate", ["Trade Setup", "Market Overview", "Stock Analysis", "Market Scanner", "Risk Calculator", "AI Analyst", "Methodology"])
-    chart_view = st.selectbox("Chart history", ["1 Day", "1 Week", "1 Month", "1 Year", "3Y", "5Y", "Overall"], index=2)
-    timeframe = {"1 Day": ("1d", "5m"), "1 Week": ("5d", "30m"), "1 Month": ("1mo", "1h"), "1 Year": ("1y", "1d"), "3Y": ("3y", "1wk"), "5Y": ("5y", "1wk"), "Overall": ("max", "1mo")}
-    chart_period, chart_interval = timeframe[chart_view]
-    st.divider()
-    st.caption("Market data is sourced through Yahoo Finance/yfinance and is not an exchange-authorized real-time feed.")
+    if page != "Trade Setup":
+        chart_view = st.selectbox("Chart history", ["1 Day", "1 Week", "1 Month", "1 Year", "3Y", "5Y", "Overall"], index=2)
+        timeframe = {"1 Day": ("1d", "5m"), "1 Week": ("5d", "30m"), "1 Month": ("1mo", "1h"), "1 Year": ("1y", "1d"), "3Y": ("3y", "1wk"), "5Y": ("5y", "1wk"), "Overall": ("max", "1mo")}
+        chart_period, chart_interval = timeframe[chart_view]
+        st.divider()
+        st.caption("Market data is sourced through Yahoo Finance/yfinance and is not an exchange-authorized real-time feed.")
 
 if page == "Trade Setup":
-    st.subheader("Your trade plan")
-    st.markdown("Choose your trading style and instrument. TradeMind will return one plan or NO TRADE.")
+    st.subheader("Find a trade")
+    st.caption("Choose a stock and trading style. TradeMind will look for a clear opportunity — or tell you when it is better to wait.")
+
     style_col, instrument_col = st.columns(2)
     with style_col:
         trading_style = st.selectbox("Trading style", ["Intraday", "Swing"])
     with instrument_col:
         instrument_type = st.selectbox("Instrument", ["Equity", "Futures", "Options"])
+
     if instrument_type != "Equity":
         st.info(
-            f"{instrument_type} analysis is planned but not enabled yet. "
-            "Reliable contract, expiry, premium and derivatives data are required before TradeMind can calculate F&O entries. "
-            "No F&O prices or signals will be guessed."
+            f"{instrument_type} analysis is not available yet. "
+            "We need reliable live contract and pricing data before giving you an F&O trade plan."
         )
     else:
-        symbol_name = st.selectbox("NSE instrument", list(UNIVERSE)[2:], key="trade_setup_symbol")
-        if trading_style == "Intraday":
-            setup_data = load_data(UNIVERSE[symbol_name], "5d", "5m")
-            interval_label = "5-minute candles"
-        else:
-            setup_data = load_data(UNIVERSE[symbol_name], "1y", "1d")
-            interval_label = "daily candles"
-        if setup_data.empty:
-            st.error("Market data is unavailable right now. No trade plan can be calculated.")
-        else:
-            plan = build_equity_trade_plan(setup_data)
-            st.caption(f"Analysis based on Yahoo Finance {interval_label}. Latest available candle: {plan.get('timestamp', setup_data.index[-1])}.")
-            if plan["status"] == "NO TRADE":
-                st.warning("NO TRADE")
-                st.write(plan["reason"])
+        symbol_name = st.selectbox("Choose stock", list(UNIVERSE)[2:], key="trade_setup_symbol")
+        analyse = st.button("Analyse stock", type="primary", use_container_width=True)
+
+        if analyse:
+            with st.spinner("Checking the latest available market data..."):
+                if trading_style == "Intraday":
+                    setup_data = load_data(UNIVERSE[symbol_name], "5d", "5m")
+                    interval_label = "5-minute candles"
+                else:
+                    setup_data = load_data(UNIVERSE[symbol_name], "1y", "1d")
+                    interval_label = "daily candles"
+
+            if setup_data.empty:
+                st.error("Couldn't load market data just now. Please try again.")
             else:
-                is_buy = plan["status"] == "BUY"
-                st.success(f"{plan['status']} setup identified")
-                m1, m2, m3 = st.columns(3)
-                m1.metric("Entry", inr(plan["entry"]))
-                m2.metric("Stop loss", inr(plan["stop"]))
-                m3.metric("Risk per share", inr(plan["risk"]))
-                t1, t2 = st.columns(2)
-                t1.metric("Target 1 · 1R", inr(plan["target1"]))
-                t2.metric("Target 2 · 2R", inr(plan["target2"]))
-                st.write("**Why this setup?**", plan["reason"])
-                st.caption("Entry is based on the latest available candle close. Stop loss is 1.5 × ATR(14); targets are 1R and 2R. These are rule-based estimates, not guaranteed execution prices.")
-            with st.expander("How this signal is calculated"):
-                st.write(
-                    "BUY requires EMA20 above EMA50 and a close above the previous 10-bar high. "
-                    "SELL requires EMA20 below EMA50 and a close below the previous 10-bar low. "
-                    "If neither condition is met, the result is NO TRADE. "
-                    "The current prototype uses Yahoo Finance data, which may be delayed or incomplete."
-                )
-            st.caption("TradeMind AI is an analysis aid, not a broker. Confirm prices and liquidity in Groww before making any decision. No orders are placed.")
+                plan = build_equity_trade_plan(setup_data)
+                latest_time = plan.get("timestamp", setup_data.index[-1])
+                st.caption(f"{symbol_name} · {trading_style} · Latest available data: {latest_time}")
+
+                if plan["status"] == "NO TRADE":
+                    st.warning("### WAIT — No clear entry yet")
+                    st.write("There isn't a strong enough setup right now. It's okay to wait rather than force a trade.")
+                    with st.expander("Why am I seeing WAIT?"):
+                        x = setup_data.iloc[-1]
+                        trend = (
+                            "The short-term trend is pointing up."
+                            if x.EMA20 > x.EMA50 else
+                            "The short-term trend is pointing down."
+                            if x.EMA20 < x.EMA50 else
+                            "The short-term trend is mixed."
+                        )
+                        breakout = (
+                            "Price has moved above its recent high."
+                            if x.Close > x.PriorHigh10 else
+                            "Price has moved below its recent low."
+                            if x.Close < x.PriorLow10 else
+                            "Price has not broken above or below its recent range."
+                        )
+                        st.write(f"- {trend}")
+                        st.write(f"- {breakout}")
+                        st.caption("TradeMind waits for the trend and price movement to agree before showing a trade.")
+                else:
+                    st.success(f"### {plan['status']} — Trade setup found")
+                    st.write("Here are the levels to review:")
+                    m1, m2 = st.columns(2)
+                    m1.metric("Entry", inr(plan["entry"]))
+                    m2.metric("Stop loss", inr(plan["stop"]))
+                    t1, t2 = st.columns(2)
+                    t1.metric("Target 1", inr(plan["target1"]))
+                    t2.metric("Target 2", inr(plan["target2"]))
+                    with st.expander("Why this setup?"):
+                        st.write(plan["reason"])
+                        st.caption("The entry uses the latest available candle close. Stop loss and targets are calculated from recent price movement; they are estimates, not guaranteed execution prices.")
+
+                st.caption("Market data comes from Yahoo Finance and may be delayed. Check the live price in Groww before making any decision. TradeMind does not place orders.")
+        else:
+            st.info("Select your preferences, then tap **Analyse stock** to get a simple trade decision.")
+
 elif page == "Market Overview":
     st.subheader("Market pulse")
     c1, c2 = st.columns(2)
