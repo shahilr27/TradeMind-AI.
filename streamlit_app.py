@@ -333,6 +333,131 @@ def build_equity_trade_plan(df):
 
 
 
+def run_equity_backtest(df, initial_capital=100000, risk_pct=1.0,
+                        max_allocation_pct=25.0, cost_bps=10.0):
+    """Long-only, next-bar-open backtest. Signals use completed bars only.
+    Half exits at 1R and 2R; stop is checked before targets when both touch.
+    """
+    if df is None or len(df) < 80:
+        return pd.DataFrame(), pd.DataFrame(), "At least 80 valid candles are required."
+
+    data = add_indicators(validate_ohlcv_data(df))
+    trades = []
+    equity = float(initial_capital)
+    equity_points = [{"Date": data.index[60], "Equity": equity}]
+    i = 60
+
+    while i < len(data) - 1:
+        signal = data.iloc[i]
+        required = ["Close", "EMA20", "EMA50", "ATR14", "PriorHigh10"]
+        if any(pd.isna(signal[k]) for k in required) or signal["ATR14"] <= 0:
+            i += 1
+            continue
+
+        # Long-only equity rule: confirmed close above prior 10-bar high
+        # with EMA20 above EMA50. PriorHigh10 is already shifted one bar.
+        if not (signal["EMA20"] > signal["EMA50"] and signal["Close"] > signal["PriorHigh10"]):
+            i += 1
+            continue
+
+        entry_bar = data.iloc[i + 1]
+        entry = float(entry_bar["Open"])
+        if not np.isfinite(entry) or entry <= 0:
+            i += 1
+            continue
+
+        risk_per_share = float(signal["ATR14"]) * 1.5
+        stop = entry - risk_per_share
+        if stop <= 0 or risk_per_share <= 0:
+            i += 1
+            continue
+        target1 = entry + risk_per_share
+        target2 = entry + 2 * risk_per_share
+
+        risk_budget = equity * float(risk_pct) / 100.0
+        risk_qty = int(risk_budget / risk_per_share)
+        allocation_qty = int((equity * float(max_allocation_pct) / 100.0) / entry)
+        qty = min(risk_qty, allocation_qty)
+        if qty < 1:
+            i += 1
+            continue
+
+        half_qty = qty // 2
+        runner_qty = qty - half_qty
+        remaining_half = half_qty
+        remaining_runner = runner_qty
+        gross_pnl = 0.0
+        exit_records = []
+        exit_index = len(data) - 1
+        exit_reason = "End of data"
+        last_close = float(data.iloc[-1]["Close"])
+
+        for j in range(i + 1, len(data)):
+            bar = data.iloc[j]
+            low, high = float(bar["Low"]), float(bar["High"])
+            # Conservative same-candle assumption: stop takes priority.
+            if low <= stop:
+                fill = min(stop, float(bar["Open"])) if float(bar["Open"]) < stop else stop
+                closed_qty = remaining_half + remaining_runner
+                gross_pnl += (fill - entry) * closed_qty
+                if closed_qty:
+                    exit_records.append((bar.name, fill, closed_qty, "Stop loss"))
+                remaining_half = remaining_runner = 0
+                exit_index, exit_reason = j, "Stop loss"
+                break
+
+            if remaining_half and high >= target1:
+                gross_pnl += (target1 - entry) * remaining_half
+                exit_records.append((bar.name, target1, remaining_half, "Target 1"))
+                remaining_half = 0
+
+            if remaining_runner and high >= target2:
+                gross_pnl += (target2 - entry) * remaining_runner
+                exit_records.append((bar.name, target2, remaining_runner, "Target 2"))
+                remaining_runner = 0
+                exit_index, exit_reason = j, "Target 2"
+                break
+
+            if j == len(data) - 1:
+                closed_qty = remaining_half + remaining_runner
+                gross_pnl += (last_close - entry) * closed_qty
+                if closed_qty:
+                    exit_records.append((bar.name, last_close, closed_qty, "End of data"))
+                remaining_half = remaining_runner = 0
+                exit_index, exit_reason = j, "End of data"
+
+        total_exited = sum(item[2] for item in exit_records)
+        traded_value = entry * qty + sum(price * units for _, price, units, _ in exit_records)
+        costs = traded_value * (float(cost_bps) / 10000.0)
+        net_pnl = gross_pnl - costs
+        net_return = (net_pnl / (entry * qty)) * 100 if qty else 0.0
+        equity = max(0.0, equity + net_pnl)
+        final_exit_date = exit_records[-1][0] if exit_records else data.index[exit_index]
+        final_exit_price = exit_records[-1][1] if exit_records else last_close
+        final_exit_reason = exit_reason if exit_reason != "End of data" else (
+            exit_records[-1][3] if exit_records else "End of data"
+        )
+        trades.append({
+            "Entry date": entry_bar.name, "Exit date": final_exit_date,
+            "Entry": entry, "Exit (last fill)": final_exit_price,
+            "Quantity": qty, "Stop": stop, "Target 1": target1,
+            "Target 2": target2, "Gross P&L": gross_pnl,
+            "Estimated costs": costs, "Net P&L": net_pnl,
+            "Return %": net_return, "Exit reason": final_exit_reason
+        })
+        equity_points.append({"Date": final_exit_date, "Equity": equity})
+        i = max(exit_index + 1, i + 1)
+
+    trade_frame = pd.DataFrame(trades)
+    equity_frame = pd.DataFrame(equity_points).drop_duplicates("Date", keep="last")
+    if trade_frame.empty:
+        return trade_frame, equity_frame, "No qualifying long-entry signals were found in this history."
+
+    return trade_frame, equity_frame, None
+
+
+
+
 @st.cache_data(ttl=86400, show_spinner=False)
 def load_nse_universe():
     """Fetch the current NSE-listed equity symbol master from NSE's public CSV."""
@@ -559,7 +684,7 @@ st.markdown("<h1 style='font-family:Space Grotesk,sans-serif;letter-spacing:-.03
 st.markdown("<div class=\"tm-subtitle\">Your Indian-market research desk — price action, liquidity and structure in one workspace.</div><div class=\"tm-topline\"></div>", unsafe_allow_html=True)
 with st.sidebar:
     st.header("Workspace")
-    page = st.radio("Navigate", ["Trade Setup", "Market Overview", "Stock Analysis", "Market Scanner", "Risk Calculator", "AI Analyst", "Methodology"])
+    page = st.radio("Navigate", ["Trade Setup", "Backtesting", "Market Overview", "Stock Analysis", "Market Scanner", "Risk Calculator", "AI Analyst", "Methodology"])
     if page != "Trade Setup":
         chart_view = st.selectbox("Chart history", ["1 Day", "1 Week", "1 Month", "1 Year", "3Y", "5Y", "Overall"], index=2)
         timeframe = {"1 Day": ("1d", "5m"), "1 Week": ("5d", "30m"), "1 Month": ("1mo", "1h"), "1 Year": ("1y", "1d"), "3Y": ("3y", "1wk"), "5Y": ("5y", "1wk"), "Overall": ("max", "1mo")}
@@ -877,6 +1002,129 @@ if page == "Trade Setup":
                                 st.caption("The dial scores trend separation and breakout clearance relative to ATR. It is an unvalidated technical-strength heuristic, not a statistical confidence estimate or guarantee. The entry uses the latest available candle close; stop loss and targets are estimates, not guaranteed execution prices.")
 
                 st.caption("Market data comes from Yahoo Finance and may be delayed. Check the live price in Groww before making any decision. TradeMind does not place orders.")
+elif page == "Backtesting":
+    st.subheader("Historical strategy backtest")
+    st.caption("Test the existing equity entry rule on historical candles. Signals are confirmed at candle close and entered at the next candle open.")
+    controls_a, controls_b, controls_c = st.columns(3)
+    try:
+        backtest_symbols = load_nse_universe()["SYMBOL"].tolist()
+    except Exception:
+        backtest_symbols = sorted(set(list(UNIVERSE.keys())[2:]))
+    if not backtest_symbols:
+        backtest_symbols = sorted(set(list(UNIVERSE.keys())[2:]))
+    with controls_a:
+        backtest_stock = st.selectbox("NSE stock", backtest_symbols,
+            index=backtest_symbols.index("RELIANCE") if "RELIANCE" in backtest_symbols else 0,
+            key="backtest_stock")
+    with controls_b:
+        backtest_style = st.selectbox("Trading style", ["Intraday", "Swing", "Short Term"],
+            index=1, key="backtest_style")
+    with controls_c:
+        backtest_capital = st.number_input("Starting capital (₹)", min_value=10000,
+            max_value=100000000, value=100000, step=10000, key="backtest_capital")
+
+    settings_a, settings_b, settings_c = st.columns(3)
+    with settings_a:
+        backtest_risk = st.number_input("Risk budget per trade (%)", min_value=0.1,
+            max_value=5.0, value=1.0, step=0.1, key="backtest_risk")
+    with settings_b:
+        backtest_allocation = st.number_input("Max capital allocation (%)", min_value=5.0,
+            max_value=100.0, value=25.0, step=5.0, key="backtest_allocation")
+    with settings_c:
+        backtest_cost = st.number_input("Estimated costs (bps per side)", min_value=0.0,
+            max_value=100.0, value=10.0, step=1.0, key="backtest_cost")
+
+    if backtest_style == "Intraday":
+        backtest_period, backtest_interval = "5d", "5m"
+        st.caption("Intraday history is limited to the latest 5 days by the current Yahoo Finance data source.")
+    elif backtest_style == "Swing":
+        backtest_period, backtest_interval = "2y", "1d"
+        st.caption("Swing test: up to 2 years of daily candles.")
+    else:
+        backtest_period, backtest_interval = "5y", "1d"
+        st.caption("Short Term test: up to 5 years of daily candles; signals are still the current daily equity entry rule.")
+
+    if st.button("Run backtest", type="primary", key="run_equity_backtest"):
+        with st.spinner(f"Loading {backtest_stock} history and simulating trades..."):
+            history = load_data(f"{backtest_stock}.NS", backtest_period, backtest_interval)
+            trades, equity_curve, backtest_error = run_equity_backtest(
+                history, backtest_capital, backtest_risk,
+                backtest_allocation, backtest_cost * 2
+            )
+        st.session_state["backtest_result"] = {
+            "stock": backtest_stock, "style": backtest_style,
+            "trades": trades, "equity": equity_curve, "error": backtest_error,
+            "period": backtest_period, "interval": backtest_interval,
+            "capital": backtest_capital
+        }
+
+    result = st.session_state.get("backtest_result")
+    if result and result.get("stock") == backtest_stock and result.get("style") == backtest_style and result.get("capital") == backtest_capital:
+        trades = result["trades"]
+        equity_curve = result["equity"]
+        if result["error"]:
+            st.info(result["error"])
+        else:
+            total_trades = len(trades)
+            wins = int((trades["Net P&L"] > 0).sum())
+            losses = int((trades["Net P&L"] < 0).sum())
+            win_rate = wins / total_trades * 100 if total_trades else 0
+            net_profit = float(trades["Net P&L"].sum())
+            final_equity = float(result["capital"] + net_profit)
+            gross_profit = float(trades.loc[trades["Net P&L"] > 0, "Net P&L"].sum())
+            gross_loss = abs(float(trades.loc[trades["Net P&L"] < 0, "Net P&L"].sum()))
+            profit_factor = gross_profit / gross_loss if gross_loss > 0 else (float("inf") if gross_profit > 0 else 0)
+            if not equity_curve.empty:
+                peaks = equity_curve["Equity"].cummax()
+                drawdowns = (equity_curve["Equity"] / peaks - 1) * 100
+                max_drawdown = float(drawdowns.min())
+            else:
+                max_drawdown = 0.0
+            metrics = st.columns(5)
+            metrics[0].metric("Total trades", f"{total_trades}")
+            metrics[1].metric("Win rate", f"{win_rate:.1f}%")
+            metrics[2].metric("Net P&L", inr(net_profit))
+            metrics[3].metric("Profit factor", f"{profit_factor:.2f}" if np.isfinite(profit_factor) else "∞")
+            metrics[4].metric("Max drawdown", f"{max_drawdown:.2f}%")
+            st.metric("Ending simulated capital", inr(final_equity),
+                f"{(final_equity / result['capital'] - 1) * 100:+.2f}% total return")
+            curve = go.Figure()
+            curve.add_trace(go.Scatter(x=equity_curve["Date"], y=equity_curve["Equity"],
+                mode="lines", name="Simulated equity", line=dict(width=2, color="#18c58f")))
+            curve.update_layout(template="plotly_dark", height=300,
+                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(10,17,27,.55)",
+                margin=dict(l=12, r=12, t=20, b=12),
+                xaxis_title="Trade exit date", yaxis_title="Equity (₹)")
+            st.plotly_chart(curve, use_container_width=True, config={"displayModeBar": False})
+            st.markdown("#### Trade history")
+            st.dataframe(trades.style.format({
+                "Entry": "₹{:,.2f}", "Exit (last fill)": "₹{:,.2f}",
+                "Stop": "₹{:,.2f}", "Target 1": "₹{:,.2f}", "Target 2": "₹{:,.2f}",
+                "Gross P&L": "₹{:,.2f}", "Estimated costs": "₹{:,.2f}",
+                "Net P&L": "₹{:,.2f}", "Return %": "{:.2f}%"
+            }), use_container_width=True)
+            st.download_button("Download trade history (CSV)",
+                trades.to_csv(index=False), f"trademind_{backtest_stock}_{backtest_style.lower()}_backtest.csv",
+                "text/csv")
+            st.caption("Win rate counts trades with positive net P&L. Profit factor uses net winning P&L divided by absolute net losing P&L.")
+    else:
+        st.info("Choose a stock and trading style, then select Run backtest to generate historical results.")
+
+    with st.expander("Backtest rules and important limitations"):
+        st.markdown("""
+- **Entry:** EMA20 above EMA50 and a completed candle closes above the previous 10-candle high.
+- **Execution:** Entry is simulated at the next candle's open, never at the signal candle's close.
+- **Stop / targets:** 1.5 ATR stop; half the position exits at 1R and the remainder at 2R.
+- **Same-candle ambiguity:** If a candle touches the stop and a target, the stop is assumed first (conservative).
+- **Position sizing:** Risk-budget sizing, capped by the selected maximum capital allocation.
+- **Costs:** The input is estimated cost in basis points per side; the simulation applies it to entry and exit turnover. Actual brokerage, STT, exchange charges, GST, stamp duty, slippage and taxes can differ.
+- **Scope:** Long-only equity trades. SELL/short trades are excluded because holding short cash-equity positions overnight is not generally available to retail investors in India.
+- **Data:** Yahoo Finance/yfinance history is unofficial and may be delayed, incomplete or adjusted. Intraday history is especially limited.
+- **Not included:** Dividends, corporate-action cashflows, circuit limits, liquidity/market impact, partial fills or live execution.
+- **No look-ahead:** Signals use only completed candles; orders enter on the next candle. This is a first-pass simulation, not a validated strategy.
+""")
+    st.warning("Historical simulations do not predict future results. Check data quality and validate the method on separate out-of-sample periods before relying on it.")
+
 elif page == "Market Overview":
     st.subheader("Market pulse")
     c1, c2 = st.columns(2)
