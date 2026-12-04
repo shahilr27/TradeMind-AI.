@@ -419,14 +419,14 @@ def analyse_short_term_chart(df):
     else:
         status = "WATCH / HOLD"
         reason = "Daily and weekly signals are mixed; wait for stronger alignment."
-    target_low = max(close + 2 * atr, high60)
-    target_high = max(target_low + 2 * atr, close + 5 * atr)
+    target1 = max(close + 2 * atr, high60)
+    target2 = max(target1 + 2 * atr, close + 5 * atr)
     stop = min(low20, close - 2.5 * atr)
     if stop >= close:
         stop = close - 2.5 * atr
     return {
-        "status": status, "price": close, "target_low": target_low,
-        "target_high": target_high, "stop": stop, "reason": reason,
+        "status": status, "price": close, "target1": target1,
+        "target2": target2, "stop": stop, "reason": reason,
         "daily_trend": "Bullish" if close > ema20 > ema50 else "Mixed / bearish",
         "weekly_trend": "Bullish" if weekly["Close"].iloc[-1] > w10 > w20 else "Mixed / bearish",
         "as_of": df.index[-1], "high60": high60, "low20": low20
@@ -586,15 +586,16 @@ if page == "Trade Setup":
                                 st.error("### AVOID — broader trend is weak")
                             else:
                                 st.warning("### WATCH / HOLD — wait for confirmation")
-                            a, b, d, e = st.columns(4)
+                            a, b, d, e, g = st.columns(5)
                             a.metric("Latest price", inr(outlook["price"]))
-                            b.metric("2–3M target range", f"{inr(outlook['target_low'])} – {inr(outlook['target_high'])}")
-                            d.metric("Risk level / stop", inr(outlook["stop"]))
-                            e.metric("3-month high", inr(outlook["high60"]))
+                            b.metric("First Target", inr(outlook["target1"]))
+                            d.metric("Second Target", inr(outlook["target2"]))
+                            e.metric("Stop Loss", inr(outlook["stop"]))
+                            g.metric("3-month high", inr(outlook["high60"]))
                             st.write(f"**Chart view:** {outlook['reason']}")
                             st.write(f"- Daily trend: {outlook['daily_trend']}")
                             st.write(f"- Weekly trend: {outlook['weekly_trend']}")
-                            st.caption("Target range is a volatility/resistance-based scenario, not a valuation-derived fair value or promised return. Stop levels can be crossed on gaps.")
+                            st.caption("Targets are volatility/resistance-based scenarios, not guaranteed returns or valuation-derived fair values. Stop levels can be crossed on gaps.")
                         st.markdown("#### AI news analyst")
                         st.caption("AI interprets the retrieved headlines in context. It does not set or change technical prices, targets or stop levels.")
                         if news.empty:
