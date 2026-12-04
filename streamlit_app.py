@@ -559,40 +559,43 @@ st.markdown("<div class=\"tm-subtitle\">Your Indian-market research desk — pri
 with st.sidebar:
     st.header("Workspace")
     page = st.radio("Navigate", ["Trade Setup", "Market Overview", "Stock Analysis", "Market Scanner", "Risk Calculator", "AI Analyst", "Methodology"])
-    if page == "Trade Setup":
-        st.caption("TRADE SETUP")
-        try:
-            with st.spinner("Loading stock list..."):
-                sidebar_symbols = load_nse_universe()["SYMBOL"].tolist()
-        except Exception:
-            sidebar_symbols = sorted(set(list(UNIVERSE.keys())[2:]))
-        if not sidebar_symbols:
-            sidebar_symbols = sorted(set(list(UNIVERSE.keys())[2:]))
-        selected_trade_stock = st.selectbox(
-            "Stock",
-            sidebar_symbols,
-            index=sidebar_symbols.index("RELIANCE") if "RELIANCE" in sidebar_symbols else 0,
-            key="trade_setup_stock_selector"
-        )
-        st.caption("Same stock selection for Intraday, Swing and Short Term.")
+    if page != "Trade Setup":
+        chart_view = st.selectbox("Chart history", ["1 Day", "1 Week", "1 Month", "1 Year", "3Y", "5Y", "Overall"], index=2)
+        timeframe = {"1 Day": ("1d", "5m"), "1 Week": ("5d", "30m"), "1 Month": ("1mo", "1h"), "1 Year": ("1y", "1d"), "3Y": ("3y", "1wk"), "5Y": ("5y", "1wk"), "Overall": ("max", "1mo")}
+        chart_period, chart_interval = timeframe[chart_view]
         st.divider()
-    else:
-        if page != "Trade Setup":
-            chart_view = st.selectbox("Chart history", ["1 Day", "1 Week", "1 Month", "1 Year", "3Y", "5Y", "Overall"], index=2)
-            timeframe = {"1 Day": ("1d", "5m"), "1 Week": ("5d", "30m"), "1 Month": ("1mo", "1h"), "1 Year": ("1y", "1d"), "3Y": ("3y", "1wk"), "5Y": ("5y", "1wk"), "Overall": ("max", "1mo")}
-            chart_period, chart_interval = timeframe[chart_view]
-            st.divider()
-            st.caption("Market data is sourced through Yahoo Finance/yfinance and is not an exchange-authorized real-time feed.")
+        st.caption("Market data is sourced through Yahoo Finance/yfinance and is not an exchange-authorized real-time feed.")
 
 if page == "Trade Setup":
     st.subheader("Find a trade")
-    st.caption("Intraday and Swing provide trade setups from the watchlist. Short Term scans the NSE universe for a 2–3 month research shortlist.")
+    st.caption("Choose your trading style, instrument and stock below. The same stock selection applies to every trading style.")
 
-    style_col, instrument_col = st.columns(2)
+    try:
+        with st.spinner("Loading NSE stock list..."):
+            trade_setup_symbols = load_nse_universe()["SYMBOL"].tolist()
+    except Exception:
+        trade_setup_symbols = sorted(set(list(UNIVERSE.keys())[2:]))
+    if not trade_setup_symbols:
+        trade_setup_symbols = sorted(set(list(UNIVERSE.keys())[2:]))
+
+    # Compact, single-row controls on the Trade Setup page.
+    style_col, instrument_col, stock_col = st.columns([1.0, 0.9, 1.45], gap="small")
     with style_col:
-        trading_style = st.selectbox("Trading style", ["Intraday", "Swing", "Short Term"], index=2)
+        trading_style = st.selectbox(
+            "Trading style", ["Intraday", "Swing", "Short Term"], index=2,
+            key="trade_setup_style"
+        )
     with instrument_col:
-        instrument_type = st.selectbox("Instrument", ["Equity", "Futures", "Options"])
+        instrument_type = st.selectbox(
+            "Instrument", ["Equity", "Futures", "Options"],
+            key="trade_setup_instrument"
+        )
+    with stock_col:
+        selected_trade_stock = st.selectbox(
+            "Stock", trade_setup_symbols,
+            index=trade_setup_symbols.index("RELIANCE") if "RELIANCE" in trade_setup_symbols else 0,
+            key="trade_setup_stock_selector"
+        )
 
     if instrument_type != "Equity":
         st.info(
@@ -604,8 +607,7 @@ if page == "Trade Setup":
             st.markdown("### 2–3 month stock outlook")
             st.caption("Choose one NSE-listed equity to review its daily and weekly trends, price levels and recent news. Only the selected stock is analysed.")
             try:
-                with st.spinner("Loading NSE-listed stock names..."):
-                    short_symbols = load_nse_universe()["SYMBOL"].tolist()
+                short_symbols = trade_setup_symbols
                 if not short_symbols:
                     st.warning("The NSE stock list is currently empty. Please try again later.")
                 else:
