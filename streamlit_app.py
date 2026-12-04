@@ -593,6 +593,11 @@ if page == "Trade Setup":
             key="trade_setup_stock_selector"
         )
         st.caption("The selected stock applies to every trading style.")
+        if trading_style == "Short Term":
+            st.divider()
+            st.markdown("### 2–3 month stock outlook")
+            st.caption("Review daily and weekly trends, price levels and recent news for the selected NSE-listed equity.")
+            st.caption("Only this stock's price history and related headlines will be retrieved.")
 
     with main_col:
         if instrument_type != "Equity":
@@ -602,15 +607,12 @@ if page == "Trade Setup":
             )
         else:
             if trading_style == "Short Term":
-                st.markdown("### 2–3 month stock outlook")
-                st.caption("Choose one NSE-listed equity to review its daily and weekly trends, price levels and recent news. Only the selected stock is analysed.")
                 try:
                     short_symbols = trade_setup_symbols
                     if not short_symbols:
                         st.warning("The NSE stock list is currently empty. Please try again later.")
                     else:
                         selected_short = selected_trade_stock
-                        st.caption("Only the selected stock's price history and related headlines will be retrieved for this review.")
                         with st.spinner(f"Reviewing {selected_short}..."):
                             detail = load_data(f"{selected_short}.NS", "1y", "1d")
                             news = fetch_relevant_news(selected_short)
