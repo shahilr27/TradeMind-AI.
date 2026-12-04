@@ -874,248 +874,248 @@ if page == "Trade Setup":
                                 st.caption("The dial scores trend separation and breakout clearance relative to ATR. It is an unvalidated technical-strength heuristic, not a statistical confidence estimate or guarantee. The entry uses the latest available candle close; stop loss and targets are estimates, not guaranteed execution prices.")
 
                 st.caption("Market data comes from Yahoo Finance and may be delayed. Check the live price in Groww before making any decision. TradeMind does not place orders.")
-    elif page == "Market Overview":
-        st.subheader("Market pulse")
-        c1, c2 = st.columns(2)
-        for col, label in [(c1, "NIFTY 50"), (c2, "BANK NIFTY")]:
-            with col:
-                d = load_data(UNIVERSE[label], "6mo", "1d")
-                if len(d) > 1:
-                    change = (d.Close.iloc[-1] / d.Close.iloc[-2] - 1) * 100
-                    st.metric(label, inr(d.Close.iloc[-1]), f"{change:.2f}%")
-                else:
-                    st.metric(label, "Unavailable")
-        st.markdown("### Watchlist")
-        rows = []
-        for name, ticker in list(UNIVERSE.items())[2:]:
-            d = load_data(ticker, "3mo", "1d")
+elif page == "Market Overview":
+    st.subheader("Market pulse")
+    c1, c2 = st.columns(2)
+    for col, label in [(c1, "NIFTY 50"), (c2, "BANK NIFTY")]:
+        with col:
+            d = load_data(UNIVERSE[label], "6mo", "1d")
             if len(d) > 1:
-                x = d.iloc[-1]
-                rows.append({"Symbol": name, "Close": x.Close,
-                    "Change %": (x.Close/d.Close.iloc[-2]-1)*100,
-                    "EMA trend": "Bullish" if x.EMA20 > x.EMA50 else "Bearish",
-                    "Sweep": "Bullish" if x.BullSweep else ("Bearish" if x.BearSweep else "—")})
-        if rows:
-            st.dataframe(pd.DataFrame(rows).style.format({"Close":"₹{:,.2f}", "Change %":"{:.2f}%"}), use_container_width=True)
-        else:
-            st.warning("Market data could not be loaded. Try again later.")
-
-    elif page == "Stock Analysis":
-        name = st.selectbox("Instrument", list(UNIVERSE))
-        candle_choice = st.selectbox(
-            "Candle interval",
-            ["1m", "5m", "10m", "30m", "1hr", "2hr", "5hr", "10hr"],
-            index=1,
-            help="Choose the duration represented by each candle. Intraday history is limited by Yahoo Finance."
-        )
-        chart_style = st.selectbox(
-            "Chart style",
-            ["Candlestick", "OHLC Bar", "Line", "Area"],
-            index=0,
-            help="Choose how price action is drawn. This does not change the selected candle interval or market-structure overlays."
-        )
-        chart_overlays = st.multiselect(
-            "Chart overlays",
-            options=["BOS", "CHoCH", "Order Block"],
-            default=[],
-            help="Tick the market-structure labels and zones you want displayed on the chart."
-        )
-        d, actual_period, history_limited = load_stock_analysis_data(
-            UNIVERSE[name], chart_view, candle_choice
-        )
-        if history_limited:
-            st.info(
-                f"{candle_choice} candles support a shorter history from Yahoo Finance. "
-                f"Showing the available {actual_period} window instead of {chart_view}."
-            )
-        if d.empty:
-            st.error("No data returned for this ticker. Try again later.")
-        else:
-            d, ob_zones = detect_market_structure(d)
+                change = (d.Close.iloc[-1] / d.Close.iloc[-2] - 1) * 100
+                st.metric(label, inr(d.Close.iloc[-1]), f"{change:.2f}%")
+            else:
+                st.metric(label, "Unavailable")
+    st.markdown("### Watchlist")
+    rows = []
+    for name, ticker in list(UNIVERSE.items())[2:]:
+        d = load_data(ticker, "3mo", "1d")
+        if len(d) > 1:
             x = d.iloc[-1]
-            a,b,c,e = st.columns(4)
-            a.metric("Last close", inr(x.Close))
-            b.metric("EMA 20", inr(x.EMA20))
-            c.metric("EMA 50", inr(x.EMA50))
-            e.metric("ATR 14", inr(x.ATR14))
-            fig = go.Figure()
-            if chart_style == "Candlestick":
-                fig.add_trace(go.Candlestick(
-                    x=d.index, open=d.Open, high=d.High, low=d.Low, close=d.Close,
-                    name="Price"
-                ))
-            elif chart_style == "OHLC Bar":
-                fig.add_trace(go.Ohlc(
-                    x=d.index, open=d.Open, high=d.High, low=d.Low, close=d.Close,
-                    name="Price"
-                ))
-            elif chart_style == "Line":
-                fig.add_trace(go.Scatter(
-                    x=d.index, y=d.Close, mode="lines", name="Close",
-                    line=dict(width=2)
-                ))
-            else:  # Area
-                fig.add_trace(go.Scatter(
-                    x=d.index, y=d.Close, mode="lines", name="Close",
-                    fill="tozeroy", line=dict(width=2)
-                ))
-            fig.add_trace(go.Scatter(x=d.index, y=d.EMA20, name="EMA 20"))
-            fig.add_trace(go.Scatter(x=d.index, y=d.EMA50, name="EMA 50"))
-            # Structure labels are placed on the confirmation candle, not the
-            # earlier pivot candle, so the chart does not imply advance knowledge.
-            if "BOS" in chart_overlays or "CHoCH" in chart_overlays:
-                events = d[d["StructureEvent"] != ""]
-                for ts, event_row in events.iterrows():
-                    event_text = event_row["StructureEvent"]
-                    event_type = "CHoCH" if "CHoCH" in event_text else "BOS"
-                    if event_type not in chart_overlays:
-                        continue
-                    bullish = event_text.startswith("Bullish")
-                    fig.add_annotation(x=ts, y=event_row["High"] if bullish else event_row["Low"],
-                        text=event_text, showarrow=True,
-                        arrowhead=2, ax=0, ay=-35 if bullish else 35,
-                        font=dict(size=10, color="#18c58f" if bullish else "#ff657a"))
-            if "Order Block" in chart_overlays:
-                for zone in ob_zones:
-                    color = "#18c58f" if zone["direction"] == "Bullish" else "#ff657a"
-                    fig.add_hrect(y0=zone["low"], y1=zone["high"],
-                        x0=d.index[zone["start_index"]], x1=d.index[-1],
-                        fillcolor=color, opacity=.12, line_color=color,
-                        annotation_text=f'{zone["direction"]} OB · {zone["status"]}')
-            show_liquidity = st.checkbox("Show liquidity levels", value=True)
-            show_fvg = st.checkbox("Show Fair Value Gap candidates", value=True)
-            if show_liquidity and len(d) >= 12:
-                prior_high = d["High"].iloc[-11:-1].max()
-                prior_low = d["Low"].iloc[-11:-1].min()
-                fig.add_hline(y=prior_high, line_dash="dot", line_color="#ff657a",
-                              annotation_text="Prior 10-bar high / buy-side liquidity")
-                fig.add_hline(y=prior_low, line_dash="dot", line_color="#18c58f",
-                              annotation_text="Prior 10-bar low / sell-side liquidity")
-            if show_fvg and len(d) >= 3:
-                first, third = d.iloc[-3], d.iloc[-1]
-                if third.Low > first.High:
-                    fig.add_hrect(y0=first.High, y1=third.Low, fillcolor="#18c58f",
-                                  opacity=.13, line_width=0, annotation_text="Bullish 3-candle gap candidate")
-                elif third.High < first.Low:
-                    fig.add_hrect(y0=third.High, y1=first.Low, fillcolor="#ff657a",
-                                  opacity=.13, line_width=0, annotation_text="Bearish 3-candle gap candidate")
-            fig.update_layout(template="plotly_dark", height=650, xaxis_rangeslider_visible=False,
-                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(10,17,27,.55)",
-                font=dict(family="DM Sans", color="#c9d6e5"),
-                margin=dict(l=12,r=18,t=34,b=12), legend=dict(orientation="h",y=1.03,x=0),
-                xaxis=dict(showgrid=True,gridcolor="#1d2a3b"), yaxis=dict(showgrid=True,gridcolor="#1d2a3b"))
-            st.plotly_chart(fig, use_container_width=True)
-            st.caption(f"Showing {actual_period} of {candle_choice} candles · Yahoo Finance history and interval availability may be limited.")
-            st.markdown("### Market structure & liquidity")
-            recent_events = d[d["StructureEvent"] != ""].tail(8)
-            if recent_events.empty:
-                st.info("No confirmed BOS/CHoCH event in the loaded history using 3-left / 3-right swing pivots.")
-            else:
-                st.dataframe(recent_events[["Close", "StructureEvent"]].rename(
-                    columns={"StructureEvent": "Confirmed event"}), use_container_width=True)
-            if ob_zones:
-                ob_frame = pd.DataFrame([{
-                    "Direction": z["direction"], "Created": z["created_at"],
-                    "Zone low": z["low"], "Zone high": z["high"],
-                    "Break type": z["event"], "Status": z["status"]
-                } for z in ob_zones[-10:]])
-                st.markdown("#### Order-block candidates")
-                st.dataframe(ob_frame, use_container_width=True)
-            else:
-                st.info("No order-block candidate passed the opposing-candle and ATR displacement rules.")
-            st.write("Trend filter:", "Bullish EMA alignment" if x.EMA20 > x.EMA50 else "Bearish EMA alignment")
-            if x.BullSweep:
-                st.success("Potential sell-side liquidity sweep: price traded below the previous 10-bar low and closed back above it.")
-            elif x.BearSweep:
-                st.warning("Potential buy-side liquidity sweep: price traded above the previous 10-bar high and closed back below it.")
-            else:
-                st.info("No 10-bar liquidity sweep detected on the latest candle.")
-            st.caption("BOS/CHoCH use confirmed 3-left/3-right swing pivots and candle closes beyond prior swings. Order blocks use the last opposing candle before a break with displacement of at least 0.8 ATR. Zones are heuristic candidates, not verified institutional orders.")
-            st.markdown(
-                """<div style="color:#7f8b9b;font-size:0.76rem;font-style:italic;line-height:1.65;margin-top:18px;">
-                <b>BOS</b> — Break of Structure: price closes beyond a previous swing high or low.
-                &nbsp;·&nbsp; <b>CHoCH</b> — Change of Character: a structural break against the prior trend, hinting at a possible shift.
-                <br><b>Order Block (OB)</b> — the last opposing candle before a strong move that breaks market structure; a candidate zone, not proof of institutional orders.
-                </div>""",
-                unsafe_allow_html=True
-            )
-
-
-    elif page == "Market Scanner":
-        st.subheader("Daily watchlist scanner")
-        st.write("Scans the curated list for EMA alignment and 10-bar liquidity sweep candidates.")
-        result = []
-        names = list(UNIVERSE.items())[2:]
-        bar = st.progress(0)
-        for i, (name, ticker) in enumerate(names):
-            d = load_data(ticker, "6mo", "1d")
-            if len(d) > 1:
-                x = d.iloc[-1]
-                result.append({"Symbol":name, "Close":x.Close,
-                    "Trend":"Bullish" if x.EMA20 > x.EMA50 else "Bearish",
-                    "Bull sweep":bool(x.BullSweep), "Bear sweep":bool(x.BearSweep), "ATR14":x.ATR14})
-            bar.progress((i+1)/len(names))
-        if result:
-            frame = pd.DataFrame(result)
-            st.dataframe(frame, use_container_width=True)
-            st.download_button("Download CSV", frame.to_csv(index=False), "trademind_scan.csv", "text/csv")
-        else:
-            st.warning("No scan data available.")
-
-    elif page == "Risk Calculator":
-        st.subheader("Position sizing calculator")
-        a,b,c = st.columns(3)
-        capital = a.number_input("Capital (₹)", min_value=1000.0, value=100000.0, step=5000.0)
-        risk_pct = b.number_input("Risk per trade (%)", min_value=0.1, max_value=10.0, value=1.0, step=0.1)
-        entry = c.number_input("Entry price (₹)", min_value=0.01, value=1000.0)
-        d,e = st.columns(2)
-        stop = d.number_input("Stop-loss price (₹)", min_value=0.01, value=980.0)
-        multiple = e.number_input("Target R multiple", min_value=0.5, max_value=10.0, value=2.0, step=0.5)
-        distance = abs(entry-stop)
-        quantity = int((capital*risk_pct/100)/distance) if distance else 0
-        st.metric("Suggested max quantity before costs", f"{quantity:,} shares")
-        st.metric("Planned price risk", inr(quantity*distance))
-        target = entry + distance*multiple if entry > stop else entry-distance*multiple
-        st.metric("Illustrative target price", inr(target))
-        st.caption("Excludes brokerage, taxes, slippage, liquidity, lot sizes and overnight gaps.")
-
-    elif page == "AI Analyst":
-        st.subheader("TradeMind research assistant")
-        st.info("The first release uses a transparent rule-based analyst; generative AI is not connected yet.")
-        ticker_name = st.selectbox("Analyse", list(UNIVERSE), key="analyst_ticker")
-        d = load_data(UNIVERSE[ticker_name], chart_period, chart_interval)
-        if not d.empty:
-            x = d.iloc[-1]
-            trend = "bullish" if x.EMA20 > x.EMA50 else "bearish"
-            st.markdown(f"**{ticker_name} — daily snapshot**")
-            st.write(f"- Close: {inr(x.Close)}")
-            st.write(f"- EMA20/EMA50 trend: {trend}")
-            st.write(f"- ATR14: {inr(x.ATR14)}")
-            st.write(f"- Bullish sweep candidate: {'Yes' if x.BullSweep else 'No'}")
-            st.write(f"- Bearish sweep candidate: {'Yes' if x.BearSweep else 'No'}")
-            st.write("**Interpretation:** Treat the trend and sweep as context, then verify market structure, volume, higher timeframe and risk before forming a trade thesis.")
-            st.caption("No buy/sell call is generated. No broker connection or trade execution.")
-        else:
-            st.warning("Data unavailable for this symbol.")
-
+            rows.append({"Symbol": name, "Close": x.Close,
+                "Change %": (x.Close/d.Close.iloc[-2]-1)*100,
+                "EMA trend": "Bullish" if x.EMA20 > x.EMA50 else "Bearish",
+                "Sweep": "Bullish" if x.BullSweep else ("Bearish" if x.BearSweep else "—")})
+    if rows:
+        st.dataframe(pd.DataFrame(rows).style.format({"Close":"₹{:,.2f}", "Change %":"{:.2f}%"}), use_container_width=True)
     else:
-        st.subheader("Methodology, data and limitations")
-        st.markdown("""
-    **Included in this prototype**
-    - Daily OHLCV for a small, curated Indian-market watchlist.
-    - EMA 20/50 trend context and ATR(14).
-    - A simple prior 10-bar high/low liquidity-sweep heuristic.
-    - BOS/CHoCH from confirmed 3-left/3-right swing pivots; breaks require a candle close beyond the prior confirmed swing.
-    - Order-block candidates: last opposing candle between broken swing and break candle, with break-candle body at least 0.8 ATR; zones are tracked as active, mitigated or invalidated.
-    - Scanner, chart and position-sizing calculator.
-    - Rule-based research summary (not a generative AI model).
+        st.warning("Market data could not be loaded. Try again later.")
 
-    **Not included yet**
-    - NSE/BSE-authorized real-time market feed or full-universe scanning.
-    - Verified institutional order-block, footprint or order-flow analysis.
-    - Validated backtesting, broker integration or order execution.
+elif page == "Stock Analysis":
+    name = st.selectbox("Instrument", list(UNIVERSE))
+    candle_choice = st.selectbox(
+        "Candle interval",
+        ["1m", "5m", "10m", "30m", "1hr", "2hr", "5hr", "10hr"],
+        index=1,
+        help="Choose the duration represented by each candle. Intraday history is limited by Yahoo Finance."
+    )
+    chart_style = st.selectbox(
+        "Chart style",
+        ["Candlestick", "OHLC Bar", "Line", "Area"],
+        index=0,
+        help="Choose how price action is drawn. This does not change the selected candle interval or market-structure overlays."
+    )
+    chart_overlays = st.multiselect(
+        "Chart overlays",
+        options=["BOS", "CHoCH", "Order Block"],
+        default=[],
+        help="Tick the market-structure labels and zones you want displayed on the chart."
+    )
+    d, actual_period, history_limited = load_stock_analysis_data(
+        UNIVERSE[name], chart_view, candle_choice
+    )
+    if history_limited:
+        st.info(
+            f"{candle_choice} candles support a shorter history from Yahoo Finance. "
+            f"Showing the available {actual_period} window instead of {chart_view}."
+        )
+    if d.empty:
+        st.error("No data returned for this ticker. Try again later.")
+    else:
+        d, ob_zones = detect_market_structure(d)
+        x = d.iloc[-1]
+        a,b,c,e = st.columns(4)
+        a.metric("Last close", inr(x.Close))
+        b.metric("EMA 20", inr(x.EMA20))
+        c.metric("EMA 50", inr(x.EMA50))
+        e.metric("ATR 14", inr(x.ATR14))
+        fig = go.Figure()
+        if chart_style == "Candlestick":
+            fig.add_trace(go.Candlestick(
+                x=d.index, open=d.Open, high=d.High, low=d.Low, close=d.Close,
+                name="Price"
+            ))
+        elif chart_style == "OHLC Bar":
+            fig.add_trace(go.Ohlc(
+                x=d.index, open=d.Open, high=d.High, low=d.Low, close=d.Close,
+                name="Price"
+            ))
+        elif chart_style == "Line":
+            fig.add_trace(go.Scatter(
+                x=d.index, y=d.Close, mode="lines", name="Close",
+                line=dict(width=2)
+            ))
+        else:  # Area
+            fig.add_trace(go.Scatter(
+                x=d.index, y=d.Close, mode="lines", name="Close",
+                fill="tozeroy", line=dict(width=2)
+            ))
+        fig.add_trace(go.Scatter(x=d.index, y=d.EMA20, name="EMA 20"))
+        fig.add_trace(go.Scatter(x=d.index, y=d.EMA50, name="EMA 50"))
+        # Structure labels are placed on the confirmation candle, not the
+        # earlier pivot candle, so the chart does not imply advance knowledge.
+        if "BOS" in chart_overlays or "CHoCH" in chart_overlays:
+            events = d[d["StructureEvent"] != ""]
+            for ts, event_row in events.iterrows():
+                event_text = event_row["StructureEvent"]
+                event_type = "CHoCH" if "CHoCH" in event_text else "BOS"
+                if event_type not in chart_overlays:
+                    continue
+                bullish = event_text.startswith("Bullish")
+                fig.add_annotation(x=ts, y=event_row["High"] if bullish else event_row["Low"],
+                    text=event_text, showarrow=True,
+                    arrowhead=2, ax=0, ay=-35 if bullish else 35,
+                    font=dict(size=10, color="#18c58f" if bullish else "#ff657a"))
+        if "Order Block" in chart_overlays:
+            for zone in ob_zones:
+                color = "#18c58f" if zone["direction"] == "Bullish" else "#ff657a"
+                fig.add_hrect(y0=zone["low"], y1=zone["high"],
+                    x0=d.index[zone["start_index"]], x1=d.index[-1],
+                    fillcolor=color, opacity=.12, line_color=color,
+                    annotation_text=f'{zone["direction"]} OB · {zone["status"]}')
+        show_liquidity = st.checkbox("Show liquidity levels", value=True)
+        show_fvg = st.checkbox("Show Fair Value Gap candidates", value=True)
+        if show_liquidity and len(d) >= 12:
+            prior_high = d["High"].iloc[-11:-1].max()
+            prior_low = d["Low"].iloc[-11:-1].min()
+            fig.add_hline(y=prior_high, line_dash="dot", line_color="#ff657a",
+                          annotation_text="Prior 10-bar high / buy-side liquidity")
+            fig.add_hline(y=prior_low, line_dash="dot", line_color="#18c58f",
+                          annotation_text="Prior 10-bar low / sell-side liquidity")
+        if show_fvg and len(d) >= 3:
+            first, third = d.iloc[-3], d.iloc[-1]
+            if third.Low > first.High:
+                fig.add_hrect(y0=first.High, y1=third.Low, fillcolor="#18c58f",
+                              opacity=.13, line_width=0, annotation_text="Bullish 3-candle gap candidate")
+            elif third.High < first.Low:
+                fig.add_hrect(y0=third.High, y1=first.Low, fillcolor="#ff657a",
+                              opacity=.13, line_width=0, annotation_text="Bearish 3-candle gap candidate")
+        fig.update_layout(template="plotly_dark", height=650, xaxis_rangeslider_visible=False,
+            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(10,17,27,.55)",
+            font=dict(family="DM Sans", color="#c9d6e5"),
+            margin=dict(l=12,r=18,t=34,b=12), legend=dict(orientation="h",y=1.03,x=0),
+            xaxis=dict(showgrid=True,gridcolor="#1d2a3b"), yaxis=dict(showgrid=True,gridcolor="#1d2a3b"))
+        st.plotly_chart(fig, use_container_width=True)
+        st.caption(f"Showing {actual_period} of {candle_choice} candles · Yahoo Finance history and interval availability may be limited.")
+        st.markdown("### Market structure & liquidity")
+        recent_events = d[d["StructureEvent"] != ""].tail(8)
+        if recent_events.empty:
+            st.info("No confirmed BOS/CHoCH event in the loaded history using 3-left / 3-right swing pivots.")
+        else:
+            st.dataframe(recent_events[["Close", "StructureEvent"]].rename(
+                columns={"StructureEvent": "Confirmed event"}), use_container_width=True)
+        if ob_zones:
+            ob_frame = pd.DataFrame([{
+                "Direction": z["direction"], "Created": z["created_at"],
+                "Zone low": z["low"], "Zone high": z["high"],
+                "Break type": z["event"], "Status": z["status"]
+            } for z in ob_zones[-10:]])
+            st.markdown("#### Order-block candidates")
+            st.dataframe(ob_frame, use_container_width=True)
+        else:
+            st.info("No order-block candidate passed the opposing-candle and ATR displacement rules.")
+        st.write("Trend filter:", "Bullish EMA alignment" if x.EMA20 > x.EMA50 else "Bearish EMA alignment")
+        if x.BullSweep:
+            st.success("Potential sell-side liquidity sweep: price traded below the previous 10-bar low and closed back above it.")
+        elif x.BearSweep:
+            st.warning("Potential buy-side liquidity sweep: price traded above the previous 10-bar high and closed back below it.")
+        else:
+            st.info("No 10-bar liquidity sweep detected on the latest candle.")
+        st.caption("BOS/CHoCH use confirmed 3-left/3-right swing pivots and candle closes beyond prior swings. Order blocks use the last opposing candle before a break with displacement of at least 0.8 ATR. Zones are heuristic candidates, not verified institutional orders.")
+        st.markdown(
+            """<div style="color:#7f8b9b;font-size:0.76rem;font-style:italic;line-height:1.65;margin-top:18px;">
+            <b>BOS</b> — Break of Structure: price closes beyond a previous swing high or low.
+            &nbsp;·&nbsp; <b>CHoCH</b> — Change of Character: a structural break against the prior trend, hinting at a possible shift.
+            <br><b>Order Block (OB)</b> — the last opposing candle before a strong move that breaks market structure; a candidate zone, not proof of institutional orders.
+            </div>""",
+            unsafe_allow_html=True
+        )
 
-    **Data caution:** Yahoo Finance through yfinance is an unofficial access route. Data may be delayed, incomplete, adjusted or unavailable. Do not rely on this prototype as the sole basis for financial decisions.
-    """)
-        st.warning("Educational research software only. Not investment advice.")
-    st.caption("TradeMind AI • Prototype v1.1 • Verify all data and signals independently.")
+
+elif page == "Market Scanner":
+    st.subheader("Daily watchlist scanner")
+    st.write("Scans the curated list for EMA alignment and 10-bar liquidity sweep candidates.")
+    result = []
+    names = list(UNIVERSE.items())[2:]
+    bar = st.progress(0)
+    for i, (name, ticker) in enumerate(names):
+        d = load_data(ticker, "6mo", "1d")
+        if len(d) > 1:
+            x = d.iloc[-1]
+            result.append({"Symbol":name, "Close":x.Close,
+                "Trend":"Bullish" if x.EMA20 > x.EMA50 else "Bearish",
+                "Bull sweep":bool(x.BullSweep), "Bear sweep":bool(x.BearSweep), "ATR14":x.ATR14})
+        bar.progress((i+1)/len(names))
+    if result:
+        frame = pd.DataFrame(result)
+        st.dataframe(frame, use_container_width=True)
+        st.download_button("Download CSV", frame.to_csv(index=False), "trademind_scan.csv", "text/csv")
+    else:
+        st.warning("No scan data available.")
+
+elif page == "Risk Calculator":
+    st.subheader("Position sizing calculator")
+    a,b,c = st.columns(3)
+    capital = a.number_input("Capital (₹)", min_value=1000.0, value=100000.0, step=5000.0)
+    risk_pct = b.number_input("Risk per trade (%)", min_value=0.1, max_value=10.0, value=1.0, step=0.1)
+    entry = c.number_input("Entry price (₹)", min_value=0.01, value=1000.0)
+    d,e = st.columns(2)
+    stop = d.number_input("Stop-loss price (₹)", min_value=0.01, value=980.0)
+    multiple = e.number_input("Target R multiple", min_value=0.5, max_value=10.0, value=2.0, step=0.5)
+    distance = abs(entry-stop)
+    quantity = int((capital*risk_pct/100)/distance) if distance else 0
+    st.metric("Suggested max quantity before costs", f"{quantity:,} shares")
+    st.metric("Planned price risk", inr(quantity*distance))
+    target = entry + distance*multiple if entry > stop else entry-distance*multiple
+    st.metric("Illustrative target price", inr(target))
+    st.caption("Excludes brokerage, taxes, slippage, liquidity, lot sizes and overnight gaps.")
+
+elif page == "AI Analyst":
+    st.subheader("TradeMind research assistant")
+    st.info("The first release uses a transparent rule-based analyst; generative AI is not connected yet.")
+    ticker_name = st.selectbox("Analyse", list(UNIVERSE), key="analyst_ticker")
+    d = load_data(UNIVERSE[ticker_name], chart_period, chart_interval)
+    if not d.empty:
+        x = d.iloc[-1]
+        trend = "bullish" if x.EMA20 > x.EMA50 else "bearish"
+        st.markdown(f"**{ticker_name} — daily snapshot**")
+        st.write(f"- Close: {inr(x.Close)}")
+        st.write(f"- EMA20/EMA50 trend: {trend}")
+        st.write(f"- ATR14: {inr(x.ATR14)}")
+        st.write(f"- Bullish sweep candidate: {'Yes' if x.BullSweep else 'No'}")
+        st.write(f"- Bearish sweep candidate: {'Yes' if x.BearSweep else 'No'}")
+        st.write("**Interpretation:** Treat the trend and sweep as context, then verify market structure, volume, higher timeframe and risk before forming a trade thesis.")
+        st.caption("No buy/sell call is generated. No broker connection or trade execution.")
+    else:
+        st.warning("Data unavailable for this symbol.")
+
+else:
+    st.subheader("Methodology, data and limitations")
+    st.markdown("""
+**Included in this prototype**
+- Daily OHLCV for a small, curated Indian-market watchlist.
+- EMA 20/50 trend context and ATR(14).
+- A simple prior 10-bar high/low liquidity-sweep heuristic.
+- BOS/CHoCH from confirmed 3-left/3-right swing pivots; breaks require a candle close beyond the prior confirmed swing.
+- Order-block candidates: last opposing candle between broken swing and break candle, with break-candle body at least 0.8 ATR; zones are tracked as active, mitigated or invalidated.
+- Scanner, chart and position-sizing calculator.
+- Rule-based research summary (not a generative AI model).
+
+**Not included yet**
+- NSE/BSE-authorized real-time market feed or full-universe scanning.
+- Verified institutional order-block, footprint or order-flow analysis.
+- Validated backtesting, broker integration or order execution.
+
+**Data caution:** Yahoo Finance through yfinance is an unofficial access route. Data may be delayed, incomplete, adjusted or unavailable. Do not rely on this prototype as the sole basis for financial decisions.
+""")
+    st.warning("Educational research software only. Not investment advice.")
+st.caption("TradeMind AI • Prototype v1.1 • Verify all data and signals independently.")
