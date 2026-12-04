@@ -292,29 +292,6 @@ def watchlist_bullishness(df):
     return int(round(50 + 25 * trend + 25 * range_position))
 
 
-SHORT_TERM_RANKING_SYMBOLS = [
-    "HDFCBANK", "AXISBANK", "TCS", "INFY", "ICICIBANK",
-    "MARUTI", "ITC", "LT", "SBIN", "SUNPHARMA",
-    "RELIANCE", "BHARTIARTL", "TATAMOTORS"
-]
-
-
-@st.cache_data(ttl=900, show_spinner=False)
-def rank_short_term_watchlist():
-    """Rank the fixed 13-stock shortlist by relative technical strength; detailed analysis stays single-stock."""
-    ranked = []
-    for name in SHORT_TERM_RANKING_SYMBOLS:
-        try:
-            data = load_data(f"{'TMPV' if name == 'TATAMOTORS' else name}.NS", "1y", "1d")
-            score = watchlist_bullishness(data)
-            if score is not None:
-                ranked.append((name, score))
-        except Exception:
-            continue
-    ranked.sort(key=lambda item: item[1], reverse=True)
-    return [name for name, _ in ranked]
-
-
 def inr(x):
     return f"₹{x:,.2f}" if pd.notna(x) else "—"
 
@@ -607,16 +584,7 @@ if page == "Trade Setup":
     else:
         if trading_style == "Short Term":
             st.markdown("### 2–3 month stock outlook")
-            st.caption("A focused 13-stock shortlist, ordered by relative technical strength. Select any NSE-listed equity below for a detailed review.")
-            with st.spinner("Updating shortlist ranking..."):
-                short_ranked = rank_short_term_watchlist()
-            st.markdown("#### Stock ranking")
-            st.caption("Most bullish ↓ bearish")
-            if short_ranked:
-                st.markdown("\n".join(f"{i}. **{name}**" for i, name in enumerate(short_ranked, 1)))
-            else:
-                st.warning("The shortlist ranking is unavailable because enough recent price data could not be loaded.")
-            st.divider()
+            st.caption("Choose one NSE-listed equity to review its daily and weekly trends, price levels and recent news. Only the selected stock is analysed.")
             try:
                 with st.spinner("Loading NSE-listed stock names..."):
                     short_symbols = load_nse_universe()["SYMBOL"].tolist()
