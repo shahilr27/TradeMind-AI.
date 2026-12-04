@@ -260,7 +260,7 @@ def load_nse_universe():
     headers = {"User-Agent": "Mozilla/5.0 TradeMind research app"}
     response = requests.get(url, headers=headers, timeout=25)
     response.raise_for_status()
-    frame = pd.read_csv(StringIO(response.text))
+    frame = pd.read_csv(StringIO(response.text), encoding="utf-8-sig")
     frame.columns = [str(col).strip().upper() for col in frame.columns]
     if "SYMBOL" not in frame.columns:
         raise ValueError("NSE symbol file did not contain a SYMBOL column.")
@@ -441,7 +441,7 @@ with st.sidebar:
 
 if page == "Trade Setup":
     st.subheader("Find a trade")
-    st.caption("Browse the ranked stock list here on this page. Select any stock to see its trade plan.")
+    st.caption("Intraday and Swing provide trade setups from the watchlist. Short Term scans the NSE universe for a 2–3 month research shortlist.")
 
     style_col, instrument_col = st.columns(2)
     with style_col:
@@ -467,16 +467,21 @@ if page == "Trade Setup":
                     progress = st.progress(0)
                     batches = [nse_symbols[i:i + 100] for i in range(0, len(nse_symbols), 100)]
                     frames = []
+                    failed_batches = 0
                     for batch_no, batch in enumerate(batches, start=1):
-                        batch_frame = download_nse_batch(tuple(batch))
-                        if not batch_frame.empty:
-                            frames.append(batch_frame)
+                        try:
+                            batch_frame = download_nse_batch(tuple(batch))
+                            if not batch_frame.empty:
+                                frames.append(batch_frame)
+                        except Exception:
+                            failed_batches += 1
                         progress.progress(batch_no / len(batches))
                     scan = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
                     if not scan.empty:
                         scan = scan.sort_values("Score", ascending=False).reset_index(drop=True)
                         st.session_state["nse_short_term_scan"] = scan
                         st.session_state["nse_short_term_scan_count"] = len(nse_symbols)
+                        st.session_state["nse_short_term_failed_batches"] = failed_batches
                     else:
                         st.warning("Yahoo Finance returned no usable data for the NSE symbol list. Try again later.")
                 except Exception as exc:
@@ -485,7 +490,8 @@ if page == "Trade Setup":
             if scan.empty:
                 st.info("Run the full NSE scan to build the current 2–3 month shortlist.")
             else:
-                st.caption(f"Scanned {len(scan):,} stocks with usable one-year daily history from {st.session_state.get('nse_short_term_scan_count', len(scan)):,} NSE symbols.")
+                st.caption(f"Scanned {len(scan):,} stocks with usable one-year daily history from {st.session_state.get('nse_short_term_scan_count', len(scan)):,} NSE symbols. Failed data batches: {st.session_state.get('nse_short_term_failed_batches', 0)}.")
+                st.caption("Ranking score combines daily EMA alignment, 1-month and 3-month price momentum, and relative volume. It is a technical ranking, not a probability of profit.")
                 st.dataframe(
                     scan.head(100).style.format({"Price": "₹{:,.2f}", "1M return %": "{:.2f}%", "3M return %": "{:.2f}%", "Volume ratio": "{:.2f}"}),
                     use_container_width=True, hide_index=True
