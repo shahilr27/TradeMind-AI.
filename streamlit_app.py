@@ -1049,7 +1049,7 @@ elif page == "Backtesting":
             history = load_data(f"{backtest_stock}.NS", backtest_period, backtest_interval)
             trades, equity_curve, backtest_error = run_equity_backtest(
                 history, backtest_capital, backtest_risk,
-                backtest_allocation, backtest_cost * 2
+                backtest_allocation, backtest_cost
             )
         st.session_state["backtest_result"] = {
             "stock": backtest_stock, "style": backtest_style,
