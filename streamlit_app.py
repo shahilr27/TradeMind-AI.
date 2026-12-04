@@ -694,6 +694,7 @@ with st.sidebar:
 
 if page == "Trade Setup":
     trade_setup_backtest_data = None
+    trade_setup_signal_side = None
     try:
         with st.spinner("Loading NSE stock list..."):
             trade_setup_symbols = load_nse_universe()["SYMBOL"].tolist()
@@ -918,6 +919,7 @@ if page == "Trade Setup":
                     st.error(f"Couldn't load market data for {selected_stock} just now.")
                 else:
                         plan = build_equity_trade_plan(setup_data)
+                        trade_setup_signal_side = plan.get("status")
                         latest_time = plan.get("timestamp", setup_data.index[-1])
                         st.caption(f"{trading_style} · {interval_label} · Latest available data: {latest_time}")
 
@@ -1001,10 +1003,12 @@ if page == "Trade Setup":
                 st.caption("Market data comes from Yahoo Finance and may be delayed. Check the live price in Groww before making any decision. TradeMind does not place orders.")
 
     # Put current trade guidance and its historical evidence together on one screen.
-    if instrument_type == "Equity" and trade_setup_backtest_data is not None and not trade_setup_backtest_data.empty:
+    if instrument_type == "Equity" and trading_style != "Short Term" and trade_setup_backtest_data is not None and not trade_setup_backtest_data.empty:
         st.divider()
-        st.markdown("### Past performance of this strategy")
-        st.caption("A historical simulation of this strategy on the selected stock and trading style. It shows what happened in the past, not what will happen next.")
+        st.markdown("### Past performance of the BUY setup")
+        st.caption("This tests the long-side EMA and breakout rule on historical candles. It does not validate SELL signals or predict future results.")
+        if trade_setup_signal_side == "SELL":
+            st.warning("The current signal is SELL, but this historical test only evaluates BUY trades. It cannot be used as evidence for this SELL setup.")
         with st.spinner("Checking past performance..."):
             history_trades, history_equity, history_error = run_equity_backtest(
                 trade_setup_backtest_data, initial_capital=100000,
