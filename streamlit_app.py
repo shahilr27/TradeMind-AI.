@@ -15,7 +15,7 @@ st.markdown("""<style>
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
 :root{--tm-bg:#080d15;--tm-panel:#101a28;--tm-panel2:#142235;--tm-line:#26384d;--tm-muted:#8ea2b9;--tm-text:#eaf1f9;--tm-green:#18c58f;--tm-red:#ff657a}
 .stApp{background:radial-gradient(ellipse at 48% -18%,#1a3045 0%,#0b121d 45%,var(--tm-bg) 100%);color:var(--tm-text);font-family:'DM Sans',sans-serif}
-[data-testid="stHeader"]{background:rgba(8,13,21,.78);backdrop-filter:blur(12px)}
+[data-testid="stHeader"]{background:rgba(8,13,21,.96);backdrop-filter:blur(12px);z-index:1000}\n[data-testid="stToolbar"]{background:transparent}\n[data-testid="stAppViewContainer"] .main .block-container{padding-top:4.5rem}
 [data-testid="stSidebar"]{background:linear-gradient(180deg,#0d1724,#09111b);border-right:1px solid var(--tm-line)}
 [data-testid="stSidebar"] [data-testid="stRadio"]>label{color:#91a6bf;font-size:.72rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
 [data-testid="stSidebar"] [role="radiogroup"]{gap:5px}
@@ -41,7 +41,7 @@ p,li{line-height:1.6}
 [data-testid="stExpander"]{border:1px solid var(--tm-line);border-radius:12px;background:#101a28}
 [data-testid="stAlert"]{border-radius:12px}
 hr{border-color:#26364a;margin:1.4rem 0}
-.tm-kicker{color:var(--tm-green);font-size:.72rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;margin-bottom:.45rem}
+.tm-kicker{display:block!important;visibility:visible!important;opacity:1!important;color:#18c58f!important;font-size:.72rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;margin:0 0 .65rem 0;line-height:1.5}
 .tm-subtitle{color:#91a3b9;margin-top:-8px;font-size:1rem}
 .tm-topline{height:1px;background:linear-gradient(90deg,#18c58f66,transparent);margin:1rem 0 1.5rem}
 .tm-section{color:#8fa5bd;font-size:.72rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;margin:1.3rem 0 .45rem}
