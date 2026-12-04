@@ -198,19 +198,105 @@ def detect_market_structure(df, swing_left=3, swing_right=3, displacement_atr=0.
 def inr(x):
     return f"₹{x:,.2f}" if pd.notna(x) else "—"
 
+
+def build_equity_trade_plan(df):
+    """Conservative rule-based example plan using only available OHLCV history."""
+    if df is None or len(df) < 60:
+        return {"status": "NO TRADE", "reason": "Not enough candles to calculate the trend, ATR and breakout levels."}
+    x = df.iloc[-1]
+    required = ["Close", "EMA20", "EMA50", "ATR14", "PriorHigh10", "PriorLow10"]
+    if any(pd.isna(x[k]) for k in required) or x.ATR14 <= 0:
+        return {"status": "NO TRADE", "reason": "Indicator values are incomplete for the latest candle."}
+
+    bullish = x.EMA20 > x.EMA50 and x.Close > x.PriorHigh10
+    bearish = x.EMA20 < x.EMA50 and x.Close < x.PriorLow10
+    if bullish == bearish:
+        return {
+            "status": "NO TRADE",
+            "reason": "No clean breakout aligned with the EMA20/EMA50 trend filter. Wait for a clearer setup."
+        }
+
+    side = "BUY" if bullish else "SELL"
+    entry = float(x.Close)
+    risk = float(x.ATR14) * 1.5
+    stop = entry - risk if bullish else entry + risk
+    target1 = entry + risk if bullish else entry - risk
+    target2 = entry + 2 * risk if bullish else entry - 2 * risk
+    return {
+        "status": side, "entry": entry, "stop": stop,
+        "target1": target1, "target2": target2, "risk": risk,
+        "timestamp": df.index[-1],
+        "reason": (
+            "EMA20 is above EMA50 and the latest close is above the previous 10-bar high."
+            if bullish else
+            "EMA20 is below EMA50 and the latest close is below the previous 10-bar low."
+        )
+    }
+
+
 st.markdown("<div class=\"tm-kicker\">SMART MONEY • MARKET STRUCTURE • TECHNICAL RESEARCH</div>", unsafe_allow_html=True)
 st.title("TradeMind AI  ↗")
 st.markdown("<div class=\"tm-subtitle\">A chart-first workspace for Indian markets. Study price action, liquidity and structure — not just quotes.</div>", unsafe_allow_html=True)
 with st.sidebar:
     st.header("Workspace")
-    page = st.radio("Navigate", ["Market Overview", "Stock Analysis", "Market Scanner", "Risk Calculator", "AI Analyst", "Methodology"])
+    page = st.radio("Navigate", ["Trade Setup", "Market Overview", "Stock Analysis", "Market Scanner", "Risk Calculator", "AI Analyst", "Methodology"])
     chart_view = st.selectbox("Chart history", ["1 Day", "1 Week", "1 Month", "1 Year", "3Y", "5Y", "Overall"], index=2)
     timeframe = {"1 Day": ("1d", "5m"), "1 Week": ("5d", "30m"), "1 Month": ("1mo", "1h"), "1 Year": ("1y", "1d"), "3Y": ("3y", "1wk"), "5Y": ("5y", "1wk"), "Overall": ("max", "1mo")}
     chart_period, chart_interval = timeframe[chart_view]
     st.divider()
     st.caption("Market data is sourced through Yahoo Finance/yfinance and is not an exchange-authorized real-time feed.")
 
-if page == "Market Overview":
+if page == "Trade Setup":
+    st.subheader("Your trade plan")
+    st.markdown("Choose your trading style and instrument. TradeMind will return one plan or NO TRADE.")
+    style_col, instrument_col = st.columns(2)
+    with style_col:
+        trading_style = st.selectbox("Trading style", ["Intraday", "Swing"])
+    with instrument_col:
+        instrument_type = st.selectbox("Instrument", ["Equity", "Futures", "Options"])
+    if instrument_type != "Equity":
+        st.info(
+            f"{instrument_type} analysis is planned but not enabled yet. "
+            "Reliable contract, expiry, premium and derivatives data are required before TradeMind can calculate F&O entries. "
+            "No F&O prices or signals will be guessed."
+        )
+    else:
+        symbol_name = st.selectbox("NSE instrument", list(UNIVERSE)[2:], key="trade_setup_symbol")
+        if trading_style == "Intraday":
+            setup_data = load_data(UNIVERSE[symbol_name], "5d", "5m")
+            interval_label = "5-minute candles"
+        else:
+            setup_data = load_data(UNIVERSE[symbol_name], "1y", "1d")
+            interval_label = "daily candles"
+        if setup_data.empty:
+            st.error("Market data is unavailable right now. No trade plan can be calculated.")
+        else:
+            plan = build_equity_trade_plan(setup_data)
+            st.caption(f"Analysis based on Yahoo Finance {interval_label}. Latest available candle: {plan.get('timestamp', setup_data.index[-1])}.")
+            if plan["status"] == "NO TRADE":
+                st.warning("NO TRADE")
+                st.write(plan["reason"])
+            else:
+                is_buy = plan["status"] == "BUY"
+                st.success(f"{plan['status']} setup identified")
+                m1, m2, m3 = st.columns(3)
+                m1.metric("Entry", inr(plan["entry"]))
+                m2.metric("Stop loss", inr(plan["stop"]))
+                m3.metric("Risk per share", inr(plan["risk"]))
+                t1, t2 = st.columns(2)
+                t1.metric("Target 1 · 1R", inr(plan["target1"]))
+                t2.metric("Target 2 · 2R", inr(plan["target2"]))
+                st.write("**Why this setup?**", plan["reason"])
+                st.caption("Entry is based on the latest available candle close. Stop loss is 1.5 × ATR(14); targets are 1R and 2R. These are rule-based estimates, not guaranteed execution prices.")
+            with st.expander("How this signal is calculated"):
+                st.write(
+                    "BUY requires EMA20 above EMA50 and a close above the previous 10-bar high. "
+                    "SELL requires EMA20 below EMA50 and a close below the previous 10-bar low. "
+                    "If neither condition is met, the result is NO TRADE. "
+                    "The current prototype uses Yahoo Finance data, which may be delayed or incomplete."
+                )
+            st.caption("TradeMind AI is an analysis aid, not a broker. Confirm prices and liquidity in Groww before making any decision. No orders are placed.")
+elif page == "Market Overview":
     st.subheader("Market pulse")
     c1, c2 = st.columns(2)
     for col, label in [(c1, "NIFTY 50"), (c2, "BANK NIFTY")]:
