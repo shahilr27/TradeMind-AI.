@@ -244,6 +244,12 @@ elif page == "Stock Analysis":
         index=1,
         help="Choose the duration represented by each candle. Intraday history is limited by Yahoo Finance."
     )
+    chart_style = st.selectbox(
+        "Chart style",
+        ["Candlestick", "OHLC Bar", "Line", "Area"],
+        index=0,
+        help="Choose how price action is drawn. This does not change the selected candle interval or market-structure overlays."
+    )
     chart_overlays = st.multiselect(
         "Chart overlays",
         options=["BOS", "CHoCH", "Order Block"],
@@ -269,7 +275,26 @@ elif page == "Stock Analysis":
         c.metric("EMA 50", inr(x.EMA50))
         e.metric("ATR 14", inr(x.ATR14))
         fig = go.Figure()
-        fig.add_trace(go.Candlestick(x=d.index, open=d.Open, high=d.High, low=d.Low, close=d.Close, name="Price"))
+        if chart_style == "Candlestick":
+            fig.add_trace(go.Candlestick(
+                x=d.index, open=d.Open, high=d.High, low=d.Low, close=d.Close,
+                name="Price"
+            ))
+        elif chart_style == "OHLC Bar":
+            fig.add_trace(go.Ohlc(
+                x=d.index, open=d.Open, high=d.High, low=d.Low, close=d.Close,
+                name="Price"
+            ))
+        elif chart_style == "Line":
+            fig.add_trace(go.Scatter(
+                x=d.index, y=d.Close, mode="lines", name="Close",
+                line=dict(width=2)
+            ))
+        else:  # Area
+            fig.add_trace(go.Scatter(
+                x=d.index, y=d.Close, mode="lines", name="Close",
+                fill="tozeroy", line=dict(width=2)
+            ))
         fig.add_trace(go.Scatter(x=d.index, y=d.EMA20, name="EMA 20"))
         fig.add_trace(go.Scatter(x=d.index, y=d.EMA50, name="EMA 50"))
         # Structure labels are placed on the confirmation candle, not the
