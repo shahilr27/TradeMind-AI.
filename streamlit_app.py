@@ -597,6 +597,68 @@ if page == "Trade Setup":
                             d.metric("Second Target", inr(outlook["target2"]))
                             e.metric("Stop Loss", inr(outlook["stop"]))
                             g.metric("3-month high", inr(outlook["high60"]))
+
+                            st.markdown("#### Price levels & target progress")
+                            current_price = outlook["price"]
+                            stop_price = outlook["stop"]
+                            first_target = outlook["target1"]
+                            second_target = outlook["target2"]
+                            stop_pct = (stop_price / current_price - 1) * 100
+                            first_pct = (first_target / current_price - 1) * 100
+                            second_pct = (second_target / current_price - 1) * 100
+                            price_span = max(second_target - stop_price, current_price * 0.01)
+                            axis_min = max(0, stop_price - price_span * 0.08)
+                            axis_max = second_target + price_span * 0.08
+
+                            progress_fig = go.Figure()
+                            progress_fig.add_trace(go.Scatter(
+                                x=[stop_price, current_price], y=[0, 0],
+                                mode="lines", line=dict(color="#ff657a", width=12),
+                                hoverinfo="skip", showlegend=False
+                            ))
+                            progress_fig.add_trace(go.Scatter(
+                                x=[current_price, first_target, second_target], y=[0, 0, 0],
+                                mode="lines", line=dict(color="#18c58f", width=12),
+                                hoverinfo="skip", showlegend=False
+                            ))
+                            progress_fig.add_trace(go.Scatter(
+                                x=[stop_price, current_price, first_target, second_target],
+                                y=[0, 0, 0, 0],
+                                mode="markers+text",
+                                marker=dict(size=[11, 14, 11, 11],
+                                            color=["#ff657a", "#eaf1f9", "#18c58f", "#18c58f"],
+                                            line=dict(color="#080d15", width=2)),
+                                text=["STOP LOSS", "CURRENT PRICE", "FIRST TARGET", "SECOND TARGET"],
+                                textposition="top center",
+                                textfont=dict(color="#dce7f3", size=10),
+                                customdata=[
+                                    [f"{stop_pct:+.2f}% from current"],
+                                    ["Reference price"],
+                                    [f"{first_pct:+.2f}% upside"],
+                                    [f"{second_pct:+.2f}% upside"]
+                                ],
+                                hovertemplate="%{text}<br>₹%{x:.2f}<br>%{customdata[0]}<extra></extra>",
+                                showlegend=False
+                            ))
+                            progress_fig.update_layout(
+                                height=165, margin=dict(l=12, r=12, t=42, b=28),
+                                paper_bgcolor="rgba(0,0,0,0)",
+                                plot_bgcolor="rgba(0,0,0,0)",
+                                xaxis=dict(range=[axis_min, axis_max], title=None,
+                                           showgrid=False, zeroline=False,
+                                           tickprefix="₹", tickformat=",.2f",
+                                           tickfont=dict(color="#91a6bf", size=10)),
+                                yaxis=dict(visible=False, range=[-0.35, 0.55]),
+                                showlegend=False, hovermode="closest"
+                            )
+                            st.plotly_chart(progress_fig, use_container_width=True,
+                                            config={"displayModeBar": False})
+                            st.caption(
+                                f"From current price: Stop Loss {stop_pct:.2f}% · "
+                                f"First Target +{first_pct:.2f}% · Second Target +{second_pct:.2f}%. "
+                                "These are price distances, not probabilities or time estimates."
+                            )
+
                             st.markdown("#### Risk / reward")
                             rr1_col, rr2_col = st.columns(2)
                             rr1_text = f"{outlook['rr_target1']:.2f} : 1" if outlook["rr_target1"] is not None else "N/A"
