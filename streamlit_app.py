@@ -413,22 +413,6 @@ def fetch_relevant_news(symbol):
     return pd.DataFrame(items).head(15)
 
 
-def classify_headline_sentiment(headlines):
-    """Simple keyword context only; this is not an AI sentiment model."""
-    positive = ("profit rises", "beats estimates", "order win", "buy rating", "upgrade",
-                "growth", "record profit", "strong results", "dividend", "partnership")
-    negative = ("profit falls", "misses estimates", "downgrade", "probe", "fraud",
-                "default", "loss widens", "weak results", "resigns", "penalty")
-    text_blob = " ".join(str(x).lower() for x in headlines)
-    pos = sum(text_blob.count(term) for term in positive)
-    neg = sum(text_blob.count(term) for term in negative)
-    if pos > neg:
-        return "Positive keyword signals", pos, neg
-    if neg > pos:
-        return "Negative keyword signals", pos, neg
-    return "Mixed / no clear keyword signal", pos, neg
-
-
 def get_openai_settings():
     """Read the API key and optional model name from Streamlit secrets or environment."""
     api_key = os.getenv("OPENAI_API_KEY", "")
