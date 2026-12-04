@@ -3,6 +3,10 @@ import yfinance as yf
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
+import requests
+from io import StringIO
+import xml.etree.ElementTree as ET
+from urllib.parse import quote
 
 st.set_page_config(page_title="TradeMind AI", page_icon="📈", layout="wide")
 st.markdown("""<style>
@@ -248,6 +252,180 @@ def build_equity_trade_plan(df):
     }
 
 
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def load_nse_universe():
+    """Fetch the current NSE-listed equity symbol master from NSE's public CSV."""
+    url = "https://archives.nseindia.com/content/equities/EQUITY_L.csv"
+    headers = {"User-Agent": "Mozilla/5.0 TradeMind research app"}
+    response = requests.get(url, headers=headers, timeout=25)
+    response.raise_for_status()
+    frame = pd.read_csv(StringIO(response.text))
+    frame.columns = [str(col).strip().upper() for col in frame.columns]
+    if "SYMBOL" not in frame.columns:
+        raise ValueError("NSE symbol file did not contain a SYMBOL column.")
+    frame["SYMBOL"] = frame["SYMBOL"].astype(str).str.strip()
+    frame = frame[frame["SYMBOL"].str.fullmatch(r"[A-Z0-9&-]+", na=False)]
+    frame = frame.drop_duplicates("SYMBOL").sort_values("SYMBOL")
+    return frame[["SYMBOL"]].reset_index(drop=True)
+
+
+@st.cache_data(ttl=21600, show_spinner=False)
+def download_nse_batch(symbols):
+    """Download daily history for a batch of NSE symbols via Yahoo Finance."""
+    tickers = [f"{symbol}.NS" for symbol in symbols]
+    raw = yf.download(
+        tickers=tickers, period="1y", interval="1d", auto_adjust=True,
+        group_by="ticker", threads=True, progress=False
+    )
+    rows = []
+    if raw is None or raw.empty:
+        return pd.DataFrame()
+    for symbol, ticker in zip(symbols, tickers):
+        try:
+            if isinstance(raw.columns, pd.MultiIndex):
+                if ticker in raw.columns.get_level_values(0):
+                    one = raw[ticker].copy()
+                elif ticker in raw.columns.get_level_values(1):
+                    one = raw.xs(ticker, axis=1, level=1).copy()
+                else:
+                    continue
+            else:
+                if len(tickers) != 1:
+                    continue
+                one = raw.copy()
+            one.columns = [str(col).title() for col in one.columns]
+            if not {"High", "Low", "Close", "Volume"}.issubset(one.columns):
+                continue
+            one = one.dropna(subset=["High", "Low", "Close"])
+            if len(one) < 100:
+                continue
+            close = one["Close"].astype(float)
+            high = one["High"].astype(float)
+            low = one["Low"].astype(float)
+            ema20 = close.ewm(span=20, adjust=False).mean()
+            ema50 = close.ewm(span=50, adjust=False).mean()
+            ema100 = close.ewm(span=100, adjust=False).mean()
+            ret20 = (close.iloc[-1] / close.iloc[-21] - 1) * 100
+            ret60 = (close.iloc[-1] / close.iloc[-61] - 1) * 100
+            vol_avg = one["Volume"].rolling(20).mean().iloc[-1]
+            vol_prev = one["Volume"].rolling(60).mean().iloc[-1]
+            vol_ratio = float(vol_avg / vol_prev) if pd.notna(vol_prev) and vol_prev > 0 else 1.0
+            alignment = int(ema20.iloc[-1] > ema50.iloc[-1]) + int(ema50.iloc[-1] > ema100.iloc[-1])
+            score = (
+                25 * alignment / 2
+                + 20 * int(close.iloc[-1] > ema20.iloc[-1])
+                + 20 * np.clip((ret20 + 10) / 30, 0, 1)
+                + 20 * np.clip((ret60 + 15) / 45, 0, 1)
+                + 15 * np.clip(vol_ratio / 1.5, 0, 1)
+            )
+            score = int(round(float(np.clip(score, 0, 100))))
+            if score >= 70 and close.iloc[-1] > ema20.iloc[-1] > ema50.iloc[-1]:
+                view = "Bullish"
+            elif score <= 35 or (close.iloc[-1] < ema50.iloc[-1] and ret60 < 0):
+                view = "Bearish"
+            else:
+                view = "Neutral"
+            rows.append({
+                "Symbol": symbol, "Price": float(close.iloc[-1]),
+                "Score": score, "Trend": view,
+                "1M return %": round(float(ret20), 2),
+                "3M return %": round(float(ret60), 2),
+                "Volume ratio": round(vol_ratio, 2)
+            })
+        except Exception:
+            continue
+    return pd.DataFrame(rows)
+
+
+def analyse_short_term_chart(df):
+    """Create a transparent 2-3 month technical outlook, not a price guarantee."""
+    if df is None or len(df) < 100:
+        return {"status": "INSUFFICIENT DATA", "reason": "At least 100 daily candles are needed for this horizon."}
+    x = df.iloc[-1]
+    close = float(x["Close"])
+    ema20, ema50 = float(x["EMA20"]), float(x["EMA50"])
+    atr = float(x["ATR14"])
+    if not np.isfinite(atr) or atr <= 0:
+        return {"status": "INSUFFICIENT DATA", "reason": "Volatility data is unavailable."}
+    weekly = df[["Close"]].resample("W-FRI").last().dropna()
+    if len(weekly) < 20:
+        return {"status": "INSUFFICIENT DATA", "reason": "Not enough weekly history to confirm the larger trend."}
+    w10 = weekly["Close"].ewm(span=10, adjust=False).mean().iloc[-1]
+    w20 = weekly["Close"].ewm(span=20, adjust=False).mean().iloc[-1]
+    high60 = float(df["High"].tail(60).max())
+    low20 = float(df["Low"].tail(20).min())
+    bullish = close > ema20 > ema50 and weekly["Close"].iloc[-1] > w10 > w20
+    bearish = close < ema50 and weekly["Close"].iloc[-1] < w20
+    if bullish:
+        status = "BUY CANDIDATE"
+        reason = "Daily price is above rising EMA20/EMA50 alignment and the weekly trend is also positive."
+    elif bearish:
+        status = "AVOID"
+        reason = "Daily price is below EMA50 and the weekly trend is weak."
+    else:
+        status = "WATCH / HOLD"
+        reason = "Daily and weekly signals are mixed; wait for stronger alignment."
+    target_low = max(close + 2 * atr, high60)
+    target_high = max(target_low + 2 * atr, close + 5 * atr)
+    stop = min(low20, close - 2.5 * atr)
+    if stop >= close:
+        stop = close - 2.5 * atr
+    return {
+        "status": status, "price": close, "target_low": target_low,
+        "target_high": target_high, "stop": stop, "reason": reason,
+        "daily_trend": "Bullish" if close > ema20 > ema50 else "Mixed / bearish",
+        "weekly_trend": "Bullish" if weekly["Close"].iloc[-1] > w10 > w20 else "Mixed / bearish",
+        "as_of": df.index[-1], "high60": high60, "low20": low20
+    }
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def fetch_relevant_news(symbol):
+    """Fetch recent Google News RSS headlines for one stock and the Indian market."""
+    headers = {"User-Agent": "Mozilla/5.0"}
+    searches = [
+        (f'"{symbol}" NSE stock', "Stock"),
+        ("India stock market NSE BSE economy earnings", "Market")
+    ]
+    items = []
+    seen = set()
+    for query, category in searches:
+        url = "https://news.google.com/rss/search?q=" + quote(query) + "&hl=en-IN&gl=IN&ceid=IN:en"
+        try:
+            response = requests.get(url, headers=headers, timeout=12)
+            response.raise_for_status()
+            root = ET.fromstring(response.content)
+            for item in root.findall(".//item"):
+                title = (item.findtext("title") or "").strip()
+                link = (item.findtext("link") or "").strip()
+                published = (item.findtext("pubDate") or "").strip()
+                source_node = item.find("source")
+                source = source_node.text.strip() if source_node is not None and source_node.text else "News source"
+                if title and link and link not in seen:
+                    seen.add(link)
+                    items.append({"Category": category, "Headline": title,
+                                  "Source": source, "Published": published, "URL": link})
+        except Exception:
+            continue
+    return pd.DataFrame(items).head(15)
+
+
+def classify_headline_sentiment(headlines):
+    """Simple keyword context only; this is not an AI sentiment model."""
+    positive = ("profit rises", "beats estimates", "order win", "buy rating", "upgrade",
+                "growth", "record profit", "strong results", "dividend", "partnership")
+    negative = ("profit falls", "misses estimates", "downgrade", "probe", "fraud",
+                "default", "loss widens", "weak results", "resigns", "penalty")
+    text_blob = " ".join(str(x).lower() for x in headlines)
+    pos = sum(text_blob.count(term) for term in positive)
+    neg = sum(text_blob.count(term) for term in negative)
+    if pos > neg:
+        return "Positive keyword signals", pos, neg
+    if neg > pos:
+        return "Negative keyword signals", pos, neg
+    return "Mixed / no clear keyword signal", pos, neg
+
 st.markdown("<div class=\"tm-kicker\">SMART MONEY • MARKET STRUCTURE • TECHNICAL RESEARCH</div>", unsafe_allow_html=True)
 st.title("TradeMind AI  ↗")
 st.markdown("<div class=\"tm-subtitle\">A chart-first workspace for Indian markets. Study price action, liquidity and structure — not just quotes.</div>", unsafe_allow_html=True)
@@ -267,7 +445,7 @@ if page == "Trade Setup":
 
     style_col, instrument_col = st.columns(2)
     with style_col:
-        trading_style = st.selectbox("Trading style", ["Intraday", "Swing"])
+        trading_style = st.selectbox("Trading style", ["Intraday", "Swing", "Short Term"])
     with instrument_col:
         instrument_type = st.selectbox("Instrument", ["Equity", "Futures", "Options"])
 
@@ -277,12 +455,86 @@ if page == "Trade Setup":
             "We need reliable live contract and pricing data before giving you an F&O trade plan."
         )
     else:
-        if trading_style == "Intraday":
-            period, interval, interval_label = "5d", "5m", "5-minute candles"
+        if trading_style == "Short Term":
+            st.markdown("### 2–3 month stock outlook")
+            st.caption("Full NSE symbol universe · daily and weekly trend filters · recent stock and market headlines. This is a research shortlist, not a guaranteed forecast.")
+            st.info("The full-universe scan uses NSE's published equity symbol file and Yahoo Finance daily history. Some symbols may have no usable Yahoo data; the feed is not exchange-authorized or real-time.")
+            if st.button("Scan all NSE-listed stocks", type="primary", key="run_nse_short_scan"):
+                try:
+                    with st.spinner("Loading the current NSE-listed symbol universe..."):
+                        nse_symbols = load_nse_universe()["SYMBOL"].tolist()
+                    st.caption(f"Loaded {len(nse_symbols):,} NSE symbols. Scanning historical data in batches; this may take several minutes.")
+                    progress = st.progress(0)
+                    batches = [nse_symbols[i:i + 100] for i in range(0, len(nse_symbols), 100)]
+                    frames = []
+                    for batch_no, batch in enumerate(batches, start=1):
+                        batch_frame = download_nse_batch(tuple(batch))
+                        if not batch_frame.empty:
+                            frames.append(batch_frame)
+                        progress.progress(batch_no / len(batches))
+                    scan = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+                    if not scan.empty:
+                        scan = scan.sort_values("Score", ascending=False).reset_index(drop=True)
+                        st.session_state["nse_short_term_scan"] = scan
+                        st.session_state["nse_short_term_scan_count"] = len(nse_symbols)
+                    else:
+                        st.warning("Yahoo Finance returned no usable data for the NSE symbol list. Try again later.")
+                except Exception as exc:
+                    st.error(f"Couldn't load or scan the NSE universe: {exc}")
+            scan = st.session_state.get("nse_short_term_scan", pd.DataFrame())
+            if scan.empty:
+                st.info("Run the full NSE scan to build the current 2–3 month shortlist.")
+            else:
+                st.caption(f"Scanned {len(scan):,} stocks with usable one-year daily history from {st.session_state.get('nse_short_term_scan_count', len(scan)):,} NSE symbols.")
+                st.dataframe(
+                    scan.head(100).style.format({"Price": "₹{:,.2f}", "1M return %": "{:.2f}%", "3M return %": "{:.2f}%", "Volume ratio": "{:.2f}"}),
+                    use_container_width=True, hide_index=True
+                )
+                selected_short = st.selectbox("Choose a stock for detailed 2–3 month research", scan["Symbol"].tolist(), key="short_term_selected_stock")
+                detail = load_data(f"{selected_short}.NS", "1y", "1d")
+                if detail.empty:
+                    st.warning("Detailed daily history is unavailable for this stock.")
+                else:
+                    outlook = analyse_short_term_chart(detail)
+                    news = fetch_relevant_news(selected_short)
+                    st.divider()
+                    st.markdown(f"### {selected_short} · Short-term research")
+                    st.caption(f"Latest available daily candle: {outlook.get('as_of', detail.index[-1])}")
+                    if outlook["status"] == "INSUFFICIENT DATA":
+                        st.warning(outlook["reason"])
+                    else:
+                        if outlook["status"] == "BUY CANDIDATE":
+                            st.success("### BUY CANDIDATE — positive daily and weekly alignment")
+                        elif outlook["status"] == "AVOID":
+                            st.error("### AVOID — broader trend is weak")
+                        else:
+                            st.warning("### WATCH / HOLD — wait for confirmation")
+                        a, b, d, e = st.columns(4)
+                        a.metric("Latest price", inr(outlook["price"]))
+                        b.metric("2–3M target range", f"{inr(outlook['target_low'])} – {inr(outlook['target_high'])}")
+                        d.metric("Risk level / stop", inr(outlook["stop"]))
+                        e.metric("3-month high", inr(outlook["high60"]))
+                        st.write(f"**Chart view:** {outlook['reason']}")
+                        st.write(f"- Daily trend: {outlook['daily_trend']}")
+                        st.write(f"- Weekly trend: {outlook['weekly_trend']}")
+                        st.caption("Target range is a volatility/resistance-based scenario, not a valuation-derived fair value or promised return. Stop levels can be crossed on gaps.")
+                    st.markdown("#### Recent stock and market news")
+                    if news.empty:
+                        st.info("No recent headlines could be retrieved. News is not included in this stock's assessment.")
+                    else:
+                        sentiment, pos_count, neg_count = classify_headline_sentiment(news["Headline"].tolist())
+                        st.write(f"**Headline keyword scan:** {sentiment} · positive matches: {pos_count} · negative matches: {neg_count}")
+                        st.caption("This is basic keyword tagging, not AI interpretation. Read the original reporting before relying on it.")
+                        for _, item in news.iterrows():
+                            st.markdown(f"- **{item['Category']} · {item['Headline']}**  \n  <small>{item['Source']} · {item['Published']} · [Read source]({item['URL']})</small>", unsafe_allow_html=True)
+                st.caption("Coverage is limited to symbols with sufficient Yahoo Finance history and headlines returned by Google News RSS. It does not capture every NSE security or every market announcement.")
         else:
-            period, interval, interval_label = "1y", "1d", "daily candles"
+            if trading_style == "Intraday":
+                period, interval, interval_label = "5d", "5m", "5-minute candles"
+            else:
+                period, interval, interval_label = "1y", "1d", "daily candles"
 
-        # Rank every equity in the app's current curated watchlist.
+            # Rank every equity in the app's current curated watchlist.
         ranked = []
         with st.spinner("Ranking the watchlist..."):
             for stock_name, ticker in list(UNIVERSE.items())[2:]:
