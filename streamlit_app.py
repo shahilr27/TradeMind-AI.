@@ -306,16 +306,60 @@ if page == "Trade Setup":
                         st.caption("TradeMind waits for the trend and price movement to agree before showing a trade.")
                 else:
                     st.success(f"### {plan['status']} — Trade setup found")
-                    st.write("Here are the levels to review:")
-                    m1, m2 = st.columns(2)
-                    m1.metric("Entry", inr(plan["entry"]))
-                    m2.metric("Stop loss", inr(plan["stop"]))
-                    t1, t2 = st.columns(2)
-                    t1.metric("Target 1", inr(plan["target1"]))
-                    t2.metric("Target 2", inr(plan["target2"]))
+
+                    # Heuristic setup-strength score: measures how clearly the
+                    # trend and breakout conditions align, not the probability
+                    # that the trade will be profitable.
+                    x = setup_data.iloc[-1]
+                    atr = float(x.ATR14)
+                    trend_gap = abs(float(x.EMA20) - float(x.EMA50)) / atr
+                    if plan["status"] == "BUY":
+                        breakout_clearance = (float(x.Close) - float(x.PriorHigh10)) / atr
+                    else:
+                        breakout_clearance = (float(x.PriorLow10) - float(x.Close)) / atr
+                    strength = min(95, round(
+                        50 + min(25, max(0, trend_gap) * 25)
+                        + min(25, max(0, breakout_clearance) * 25)
+                    ))
+
+                    gauge_col, levels_col = st.columns([1, 1.35], vertical_alignment="center")
+                    with gauge_col:
+                        gauge = go.Figure(go.Indicator(
+                            mode="gauge+number",
+                            value=strength,
+                            number={"suffix": "/100", "font": {"size": 30, "color": "#f3f7fc"}},
+                            title={"text": "SETUP STRENGTH", "font": {"size": 13, "color": "#91a6bf"}},
+                            gauge={
+                                "shape": "angular",
+                                "axis": {"range": [0, 100], "tickwidth": 1, "tickcolor": "#91a6bf"},
+                                "bar": {"color": "#18c58f", "thickness": 0.28},
+                                "bgcolor": "#152235",
+                                "borderwidth": 0,
+                                "steps": [
+                                    {"range": [0, 40], "color": "#263445"},
+                                    {"range": [40, 70], "color": "#344052"},
+                                    {"range": [70, 100], "color": "#25483f"}
+                                ]
+                            }
+                        ))
+                        gauge.update_layout(
+                            height=220, margin=dict(l=18, r=18, t=48, b=8),
+                            paper_bgcolor="rgba(0,0,0,0)",
+                            font={"color": "#e8eef7", "family": "DM Sans"}
+                        )
+                        st.plotly_chart(gauge, use_container_width=True, config={"displayModeBar": False})
+                        st.caption("Rule-based strength score · not a win probability.")
+                    with levels_col:
+                        st.write("**Your trade levels**")
+                        m1, m2 = st.columns(2)
+                        m1.metric("Entry", inr(plan["entry"]))
+                        m2.metric("Stop loss", inr(plan["stop"]))
+                        t1, t2 = st.columns(2)
+                        t1.metric("Target 1", inr(plan["target1"]))
+                        t2.metric("Target 2", inr(plan["target2"]))
                     with st.expander("Why this setup?"):
                         st.write(plan["reason"])
-                        st.caption("The entry uses the latest available candle close. Stop loss and targets are calculated from recent price movement; they are estimates, not guaranteed execution prices.")
+                        st.caption("The dial scores trend separation and breakout clearance relative to ATR. It is an unvalidated technical-strength heuristic, not a statistical confidence estimate or guarantee. The entry uses the latest available candle close; stop loss and targets are estimates, not guaranteed execution prices.")
 
                 st.caption("Market data comes from Yahoo Finance and may be delayed. Check the live price in Groww before making any decision. TradeMind does not place orders.")
         else:
