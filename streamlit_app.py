@@ -490,7 +490,7 @@ if page == "Trade Setup":
 
     style_col, instrument_col = st.columns(2)
     with style_col:
-        trading_style = st.selectbox("Trading style", ["Intraday", "Swing", "Short Term"])
+        trading_style = st.selectbox("Trading style", ["Intraday", "Swing", "Short Term"], index=2)
     with instrument_col:
         instrument_type = st.selectbox("Instrument", ["Equity", "Futures", "Options"])
 
