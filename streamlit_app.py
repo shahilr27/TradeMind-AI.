@@ -1,0 +1,185 @@
+import streamlit as st
+import yfinance as yf
+import pandas as pd
+import numpy as np
+import plotly.graph_objects as go
+
+st.set_page_config(page_title="TradeMind AI", page_icon="📈", layout="wide")
+
+UNIVERSE = {
+    "NIFTY 50": "^NSEI", "BANK NIFTY": "^NSEBANK",
+    "RELIANCE": "RELIANCE.NS", "HDFCBANK": "HDFCBANK.NS",
+    "ICICIBANK": "ICICIBANK.NS", "INFY": "INFY.NS",
+    "TCS": "TCS.NS", "ITC": "ITC.NS", "SBIN": "SBIN.NS",
+    "LT": "LT.NS", "BHARTIARTL": "BHARTIARTL.NS",
+    "AXISBANK": "AXISBANK.NS", "MARUTI": "MARUTI.NS",
+    "SUNPHARMA": "SUNPHARMA.NS", "TATAMOTORS": "TMPV.NS"
+}
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_data(symbol, period):
+    df = yf.download(symbol, period=period, interval="1d", auto_adjust=True, progress=False)
+    if df is None or df.empty:
+        return pd.DataFrame()
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    df.columns = [str(c).title() for c in df.columns]
+    needed = ["Open", "High", "Low", "Close", "Volume"]
+    if not all(c in df.columns for c in needed):
+        return pd.DataFrame()
+    df = df[needed].dropna().copy()
+    df["EMA20"] = df["Close"].ewm(span=20, adjust=False).mean()
+    df["EMA50"] = df["Close"].ewm(span=50, adjust=False).mean()
+    prev = df["Close"].shift(1)
+    tr = pd.concat([(df["High"]-df["Low"]), (df["High"]-prev).abs(),
+                    (df["Low"]-prev).abs()], axis=1).max(axis=1)
+    df["ATR14"] = tr.rolling(14).mean()
+    df["PriorHigh10"] = df["High"].shift(1).rolling(10).max()
+    df["PriorLow10"] = df["Low"].shift(1).rolling(10).min()
+    df["BullSweep"] = (df["Low"] < df["PriorLow10"]) & (df["Close"] > df["PriorLow10"])
+    df["BearSweep"] = (df["High"] > df["PriorHigh10"]) & (df["Close"] < df["PriorHigh10"])
+    return df
+
+def inr(x):
+    return f"₹{x:,.2f}" if pd.notna(x) else "—"
+
+st.title("📈 TradeMind AI")
+st.caption("Indian-market technical research workspace | Daily timeframe | Educational use only")
+with st.sidebar:
+    st.header("Workspace")
+    page = st.radio("Navigate", ["Market Overview", "Stock Analysis", "Market Scanner", "Risk Calculator", "AI Analyst", "Methodology"])
+    period = st.selectbox("Chart history", ["3mo", "6mo", "1y", "2y", "5y"], index=2)
+    st.divider()
+    st.caption("Market data is sourced through Yahoo Finance/yfinance and is not an exchange-authorized real-time feed.")
+
+if page == "Market Overview":
+    st.subheader("Market pulse")
+    c1, c2 = st.columns(2)
+    for col, label in [(c1, "NIFTY 50"), (c2, "BANK NIFTY")]:
+        with col:
+            d = load_data(UNIVERSE[label], "6mo")
+            if len(d) > 1:
+                change = (d.Close.iloc[-1] / d.Close.iloc[-2] - 1) * 100
+                st.metric(label, inr(d.Close.iloc[-1]), f"{change:.2f}%")
+            else:
+                st.metric(label, "Unavailable")
+    st.markdown("### Watchlist")
+    rows = []
+    for name, ticker in list(UNIVERSE.items())[2:]:
+        d = load_data(ticker, "3mo")
+        if len(d) > 1:
+            x = d.iloc[-1]
+            rows.append({"Symbol": name, "Close": x.Close,
+                "Change %": (x.Close/d.Close.iloc[-2]-1)*100,
+                "EMA trend": "Bullish" if x.EMA20 > x.EMA50 else "Bearish",
+                "Sweep": "Bullish" if x.BullSweep else ("Bearish" if x.BearSweep else "—")})
+    if rows:
+        st.dataframe(pd.DataFrame(rows).style.format({"Close":"₹{:,.2f}", "Change %":"{:.2f}%"}), use_container_width=True)
+    else:
+        st.warning("Market data could not be loaded. Try again later.")
+
+elif page == "Stock Analysis":
+    name = st.selectbox("Instrument", list(UNIVERSE))
+    d = load_data(UNIVERSE[name], period)
+    if d.empty:
+        st.error("No data returned for this ticker. Try again later.")
+    else:
+        x = d.iloc[-1]
+        a,b,c,e = st.columns(4)
+        a.metric("Last close", inr(x.Close))
+        b.metric("EMA 20", inr(x.EMA20))
+        c.metric("EMA 50", inr(x.EMA50))
+        e.metric("ATR 14", inr(x.ATR14))
+        fig = go.Figure()
+        fig.add_trace(go.Candlestick(x=d.index, open=d.Open, high=d.High, low=d.Low, close=d.Close, name="Price"))
+        fig.add_trace(go.Scatter(x=d.index, y=d.EMA20, name="EMA 20"))
+        fig.add_trace(go.Scatter(x=d.index, y=d.EMA50, name="EMA 50"))
+        fig.update_layout(template="plotly_dark", height=560, xaxis_rangeslider_visible=False)
+        st.plotly_chart(fig, use_container_width=True)
+        st.markdown("### Structure notes")
+        st.write("Trend filter:", "Bullish EMA alignment" if x.EMA20 > x.EMA50 else "Bearish EMA alignment")
+        if x.BullSweep:
+            st.success("Potential sell-side liquidity sweep: price traded below the previous 10-bar low and closed back above it.")
+        elif x.BearSweep:
+            st.warning("Potential buy-side liquidity sweep: price traded above the previous 10-bar high and closed back below it.")
+        else:
+            st.info("No 10-bar liquidity sweep detected on the latest candle.")
+        st.caption("These are OHLC heuristics, not confirmation of institutional orders or intent.")
+
+elif page == "Market Scanner":
+    st.subheader("Daily watchlist scanner")
+    st.write("Scans the curated list for EMA alignment and 10-bar liquidity sweep candidates.")
+    result = []
+    names = list(UNIVERSE.items())[2:]
+    bar = st.progress(0)
+    for i, (name, ticker) in enumerate(names):
+        d = load_data(ticker, "6mo")
+        if len(d) > 1:
+            x = d.iloc[-1]
+            result.append({"Symbol":name, "Close":x.Close,
+                "Trend":"Bullish" if x.EMA20 > x.EMA50 else "Bearish",
+                "Bull sweep":bool(x.BullSweep), "Bear sweep":bool(x.BearSweep), "ATR14":x.ATR14})
+        bar.progress((i+1)/len(names))
+    if result:
+        frame = pd.DataFrame(result)
+        st.dataframe(frame, use_container_width=True)
+        st.download_button("Download CSV", frame.to_csv(index=False), "trademind_scan.csv", "text/csv")
+    else:
+        st.warning("No scan data available.")
+
+elif page == "Risk Calculator":
+    st.subheader("Position sizing calculator")
+    a,b,c = st.columns(3)
+    capital = a.number_input("Capital (₹)", min_value=1000.0, value=100000.0, step=5000.0)
+    risk_pct = b.number_input("Risk per trade (%)", min_value=0.1, max_value=10.0, value=1.0, step=0.1)
+    entry = c.number_input("Entry price (₹)", min_value=0.01, value=1000.0)
+    d,e = st.columns(2)
+    stop = d.number_input("Stop-loss price (₹)", min_value=0.01, value=980.0)
+    multiple = e.number_input("Target R multiple", min_value=0.5, max_value=10.0, value=2.0, step=0.5)
+    distance = abs(entry-stop)
+    quantity = int((capital*risk_pct/100)/distance) if distance else 0
+    st.metric("Suggested max quantity before costs", f"{quantity:,} shares")
+    st.metric("Planned price risk", inr(quantity*distance))
+    target = entry + distance*multiple if entry > stop else entry-distance*multiple
+    st.metric("Illustrative target price", inr(target))
+    st.caption("Excludes brokerage, taxes, slippage, liquidity, lot sizes and overnight gaps.")
+
+elif page == "AI Analyst":
+    st.subheader("TradeMind research assistant")
+    st.info("The first release uses a transparent rule-based analyst; generative AI is not connected yet.")
+    ticker_name = st.selectbox("Analyse", list(UNIVERSE), key="analyst_ticker")
+    d = load_data(UNIVERSE[ticker_name], period)
+    if not d.empty:
+        x = d.iloc[-1]
+        trend = "bullish" if x.EMA20 > x.EMA50 else "bearish"
+        st.markdown(f"**{ticker_name} — daily snapshot**")
+        st.write(f"- Close: {inr(x.Close)}")
+        st.write(f"- EMA20/EMA50 trend: {trend}")
+        st.write(f"- ATR14: {inr(x.ATR14)}")
+        st.write(f"- Bullish sweep candidate: {'Yes' if x.BullSweep else 'No'}")
+        st.write(f"- Bearish sweep candidate: {'Yes' if x.BearSweep else 'No'}")
+        st.write("**Interpretation:** Treat the trend and sweep as context, then verify market structure, volume, higher timeframe and risk before forming a trade thesis.")
+        st.caption("No buy/sell call is generated. No broker connection or trade execution.")
+    else:
+        st.warning("Data unavailable for this symbol.")
+
+else:
+    st.subheader("Methodology, data and limitations")
+    st.markdown("""
+**Included in this prototype**
+- Daily OHLCV for a small, curated Indian-market watchlist.
+- EMA 20/50 trend context and ATR(14).
+- A simple prior 10-bar high/low liquidity-sweep heuristic.
+- Scanner, chart and position-sizing calculator.
+- Rule-based research summary (not a generative AI model).
+
+**Not included yet**
+- NSE/BSE-authorized real-time market feed or full-universe scanning.
+- Verified institutional order-block, footprint or order-flow analysis.
+- Validated backtesting, broker integration or order execution.
+
+**Data caution:** Yahoo Finance through yfinance is an unofficial access route. Data may be delayed, incomplete, adjusted or unavailable. Do not rely on this prototype as the sole basis for financial decisions.
+""")
+    st.warning("Educational research software only. Not investment advice.")
+st.divider()
+st.caption("TradeMind AI • Prototype v1 • Verify all data and signals independently.")
