@@ -32,18 +32,8 @@ UNIVERSE = {
     "SUNPHARMA": "SUNPHARMA.NS", "TATAMOTORS": "TMPV.NS"
 }
 
-@st.cache_data(ttl=300, show_spinner=False)
-def load_data(symbol, period, interval="1d"):
-    df = yf.download(symbol, period=period, interval=interval, auto_adjust=True, progress=False)
-    if df is None or df.empty:
-        return pd.DataFrame()
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
-    df.columns = [str(c).title() for c in df.columns]
-    needed = ["Open", "High", "Low", "Close", "Volume"]
-    if not all(c in df.columns for c in needed):
-        return pd.DataFrame()
-    df = df[needed].dropna().copy()
+def add_indicators(df):
+    df = df.copy()
     df["EMA20"] = df["Close"].ewm(span=20, adjust=False).mean()
     df["EMA50"] = df["Close"].ewm(span=50, adjust=False).mean()
     prev = df["Close"].shift(1)
@@ -55,6 +45,66 @@ def load_data(symbol, period, interval="1d"):
     df["BullSweep"] = (df["Low"] < df["PriorLow10"]) & (df["Close"] > df["PriorLow10"])
     df["BearSweep"] = (df["High"] > df["PriorHigh10"]) & (df["Close"] < df["PriorHigh10"])
     return df
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_data(symbol, period, interval="1d"):
+    df = yf.download(symbol, period=period, interval=interval, auto_adjust=True, progress=False)
+    if df is None or df.empty:
+        return pd.DataFrame()
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    df.columns = [str(c).title() for c in df.columns]
+    needed = ["Open", "High", "Low", "Close", "Volume"]
+    if not all(c in df.columns for c in needed):
+        return pd.DataFrame()
+    return add_indicators(df[needed].dropna().copy())
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_stock_analysis_data(symbol, history_choice, candle_choice):
+    # Yahoo Finance limits intraday history. Fetch a supported base interval,
+    # then aggregate 10-minute and multi-hour bars locally.
+    settings = {
+        "1m":  ("1m",  "7d",   "1min",  "7d"),
+        "5m":  ("5m",  "60d",  "5min",  "60d"),
+        "10m": ("5m",  "60d",  "10min", "60d"),
+        "30m": ("30m", "60d",  "30min", "60d"),
+        "1hr": ("1h",  "730d", "1h",    "730d"),
+        "2hr": ("1h",  "730d", "2h",    "730d"),
+        "5hr": ("1h",  "730d", "5h",    "730d"),
+        "10hr":("1h",  "730d", "10h",   "730d"),
+    }
+    base_interval, max_period, rule, _ = settings[candle_choice]
+    requested_period = {
+        "1 Day": "1d", "1 Week": "5d", "1 Month": "1mo",
+        "1 Year": "1y", "3Y": "3y", "5Y": "5y", "Overall": "max"
+    }[history_choice]
+    period_days = {"1d": 1, "5d": 5, "1mo": 30, "1y": 365,
+                   "3y": 1095, "5y": 1825, "max": 99999}
+    max_days = {"7d": 7, "60d": 60, "730d": 730}[max_period]
+    fetch_period = requested_period if period_days[requested_period] <= max_days else max_period
+
+    df = yf.download(symbol, period=fetch_period, interval=base_interval,
+                     auto_adjust=True, progress=False)
+    if df is None or df.empty:
+        return pd.DataFrame(), fetch_period, requested_period != fetch_period
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    df.columns = [str(c).title() for c in df.columns]
+    needed = ["Open", "High", "Low", "Close", "Volume"]
+    if not all(c in df.columns for c in needed):
+        return pd.DataFrame(), fetch_period, requested_period != fetch_period
+    df = df[needed].dropna().copy()
+
+    if candle_choice in ("10m", "2hr", "5hr", "10hr"):
+        # Anchor intraday buckets to the NSE session open (09:15 India time).
+        df = df.resample(rule, origin="start_day", offset="9h15min",
+                         label="left", closed="left").agg({
+            "Open": "first", "High": "max", "Low": "min",
+            "Close": "last", "Volume": "sum"
+        }).dropna(subset=["Open", "High", "Low", "Close"])
+    return add_indicators(df), fetch_period, requested_period != fetch_period
 
 
 def detect_market_structure(df, swing_left=3, swing_right=3, displacement_atr=0.8):
@@ -188,7 +238,20 @@ if page == "Market Overview":
 
 elif page == "Stock Analysis":
     name = st.selectbox("Instrument", list(UNIVERSE))
-    d = load_data(UNIVERSE[name], chart_period, chart_interval)
+    candle_choice = st.selectbox(
+        "Candle interval",
+        ["1m", "5m", "10m", "30m", "1hr", "2hr", "5hr", "10hr"],
+        index=1,
+        help="Choose the duration represented by each candle. Intraday history is limited by Yahoo Finance."
+    )
+    d, actual_period, history_limited = load_stock_analysis_data(
+        UNIVERSE[name], chart_view, candle_choice
+    )
+    if history_limited:
+        st.info(
+            f"{candle_choice} candles support a shorter history from Yahoo Finance. "
+            f"Showing the available {actual_period} window instead of {chart_view}."
+        )
     if d.empty:
         st.error("No data returned for this ticker. Try again later.")
     else:
@@ -243,7 +306,7 @@ elif page == "Stock Analysis":
             margin=dict(l=12,r=18,t=34,b=12), legend=dict(orientation="h",y=1.03,x=0),
             xaxis=dict(showgrid=True,gridcolor="#1d2a3b"), yaxis=dict(showgrid=True,gridcolor="#1d2a3b"))
         st.plotly_chart(fig, use_container_width=True)
-        st.caption(f"Showing {chart_view} · {chart_interval} candles · Yahoo Finance history and interval availability may be limited.")
+        st.caption(f"Showing {actual_period} of {candle_choice} candles · Yahoo Finance history and interval availability may be limited.")
         st.markdown("### Market structure & liquidity")
         recent_events = d[d["StructureEvent"] != ""].tail(8)
         if recent_events.empty:
