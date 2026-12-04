@@ -503,6 +503,13 @@ if page == "Trade Setup":
                 else:
                     outlook = analyse_short_term_chart(detail)
                     news = fetch_relevant_news(selected_short)
+                    if news.empty:
+                        news_sentiment, pos_count, neg_count = "News unavailable", 0, 0
+                    else:
+                        news_sentiment, pos_count, neg_count = classify_headline_sentiment(news["Headline"].tolist())
+                    if outlook.get("status") == "BUY CANDIDATE" and neg_count >= 2:
+                        outlook["status"] = "WATCH / HOLD"
+                        outlook["reason"] += " Recent headline keyword checks found multiple negative signals, so the chart setup is downgraded pending manual news review."
                     st.divider()
                     st.markdown(f"### {selected_short} · Short-term research")
                     st.caption(f"Latest available daily candle: {outlook.get('as_of', detail.index[-1])}")
@@ -528,9 +535,8 @@ if page == "Trade Setup":
                     if news.empty:
                         st.info("No recent headlines could be retrieved. News is not included in this stock's assessment.")
                     else:
-                        sentiment, pos_count, neg_count = classify_headline_sentiment(news["Headline"].tolist())
-                        st.write(f"**Headline keyword scan:** {sentiment} · positive matches: {pos_count} · negative matches: {neg_count}")
-                        st.caption("This is basic keyword tagging, not AI interpretation. Read the original reporting before relying on it.")
+                        st.write(f"**Headline keyword scan:** {news_sentiment} · positive matches: {pos_count} · negative matches: {neg_count}")
+                        st.caption("Negative keyword matches can downgrade a chart-based BUY candidate to WATCH / HOLD. Positive matches do not automatically create a buy signal. This is basic keyword tagging, not AI interpretation; read the original reporting.")
                         for _, item in news.iterrows():
                             st.markdown(f"- **{item['Category']} · {item['Headline']}**  \n  <small>{item['Source']} · {item['Published']} · [Read source]({item['URL']})</small>", unsafe_allow_html=True)
                 st.caption("Coverage is limited to symbols with sufficient Yahoo Finance history and headlines returned by Google News RSS. It does not capture every NSE security or every market announcement.")
