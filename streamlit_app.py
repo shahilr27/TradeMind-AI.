@@ -559,12 +559,30 @@ st.markdown("<div class=\"tm-subtitle\">Your Indian-market research desk — pri
 with st.sidebar:
     st.header("Workspace")
     page = st.radio("Navigate", ["Trade Setup", "Market Overview", "Stock Analysis", "Market Scanner", "Risk Calculator", "AI Analyst", "Methodology"])
-    if page != "Trade Setup":
-        chart_view = st.selectbox("Chart history", ["1 Day", "1 Week", "1 Month", "1 Year", "3Y", "5Y", "Overall"], index=2)
-        timeframe = {"1 Day": ("1d", "5m"), "1 Week": ("5d", "30m"), "1 Month": ("1mo", "1h"), "1 Year": ("1y", "1d"), "3Y": ("3y", "1wk"), "5Y": ("5y", "1wk"), "Overall": ("max", "1mo")}
-        chart_period, chart_interval = timeframe[chart_view]
+    if page == "Trade Setup":
+        st.caption("TRADE SETUP")
+        try:
+            with st.spinner("Loading stock list..."):
+                sidebar_symbols = load_nse_universe()["SYMBOL"].tolist()
+        except Exception:
+            sidebar_symbols = sorted(set(list(UNIVERSE.keys())[2:]))
+        if not sidebar_symbols:
+            sidebar_symbols = sorted(set(list(UNIVERSE.keys())[2:]))
+        selected_trade_stock = st.selectbox(
+            "Stock",
+            sidebar_symbols,
+            index=sidebar_symbols.index("RELIANCE") if "RELIANCE" in sidebar_symbols else 0,
+            key="trade_setup_stock_selector"
+        )
+        st.caption("Same stock selection for Intraday, Swing and Short Term.")
         st.divider()
-        st.caption("Market data is sourced through Yahoo Finance/yfinance and is not an exchange-authorized real-time feed.")
+    else:
+        if page != "Trade Setup":
+            chart_view = st.selectbox("Chart history", ["1 Day", "1 Week", "1 Month", "1 Year", "3Y", "5Y", "Overall"], index=2)
+            timeframe = {"1 Day": ("1d", "5m"), "1 Week": ("5d", "30m"), "1 Month": ("1mo", "1h"), "1 Year": ("1y", "1d"), "3Y": ("3y", "1wk"), "5Y": ("5y", "1wk"), "Overall": ("max", "1mo")}
+            chart_period, chart_interval = timeframe[chart_view]
+            st.divider()
+            st.caption("Market data is sourced through Yahoo Finance/yfinance and is not an exchange-authorized real-time feed.")
 
 if page == "Trade Setup":
     st.subheader("Find a trade")
@@ -591,12 +609,7 @@ if page == "Trade Setup":
                 if not short_symbols:
                     st.warning("The NSE stock list is currently empty. Please try again later.")
                 else:
-                    selected_short = st.selectbox(
-                        "Select an NSE stock",
-                        short_symbols,
-                        index=short_symbols.index("RELIANCE") if "RELIANCE" in short_symbols else 0,
-                        key="short_term_selected_stock"
-                    )
+                    selected_short = selected_trade_stock
                     st.caption("Only the selected stock's price history and related headlines will be retrieved for this review.")
                     with st.spinner(f"Reviewing {selected_short}..."):
                         detail = load_data(f"{selected_short}.NS", "1y", "1d")
@@ -772,120 +785,95 @@ if page == "Trade Setup":
             else:
                 period, interval, interval_label = "1y", "1d", "daily candles"
 
-            # Rank every equity in the app's current curated watchlist.
-            ranked = []
-            with st.spinner("Ranking the watchlist..."):
-                for stock_name, ticker in list(UNIVERSE.items())[2:]:
-                    stock_data = load_data(ticker, period, interval)
-                    score = watchlist_bullishness(stock_data)
-                    if score is not None:
-                        ranked.append((stock_name, score))
-
-            ranked.sort(key=lambda item: item[1], reverse=True)
-            if not ranked:
-                st.error("Couldn't load enough market data to rank the watchlist. Please try again.")
+            selected_stock = selected_trade_stock
+            selected_ticker = f"{selected_stock}.NS"
+            st.caption(f"Selected stock: **{selected_stock}**")
+            setup_data = load_data(selected_ticker, period, interval)
+            if setup_data.empty:
+                st.error(f"Couldn't load market data for {selected_stock} just now.")
             else:
-                score_map = {name: score for name, score in ranked}
-                rank_col, result_col = st.columns([0.9, 2.1], gap="large")
-                with rank_col:
-                    st.markdown("#### Stock ranking")
-                    st.caption("Most bullish ↓ bearish")
-                    selected_stock = st.radio(
-                        "Select a stock",
-                        options=[name for name, _ in ranked],
-                        format_func=lambda name: f"{name} · {score_map[name]}/100",
-                        key="trade_setup_ranked_stock"
-                    )
-                with result_col:
-                    selected_score = score_map[selected_stock]
-                    st.caption(f"Selected: **{selected_stock}** · Watchlist bullishness: **{selected_score}/100**")
+                    plan = build_equity_trade_plan(setup_data)
+                    latest_time = plan.get("timestamp", setup_data.index[-1])
+                    st.caption(f"{trading_style} · {interval_label} · Latest available data: {latest_time}")
 
-                    setup_data = load_data(UNIVERSE[selected_stock], period, interval)
-                    if setup_data.empty:
-                        st.error("Couldn't load market data for this stock just now.")
-                    else:
-                        plan = build_equity_trade_plan(setup_data)
-                        latest_time = plan.get("timestamp", setup_data.index[-1])
-                        st.caption(f"{trading_style} · {interval_label} · Latest available data: {latest_time}")
-
-                        if plan["status"] == "NO TRADE":
-                            st.warning("### WAIT — No clear entry yet")
-                            st.write("There isn't a strong enough setup right now. It's okay to wait rather than force a trade.")
-                            with st.expander("Why am I seeing WAIT?"):
-                                x = setup_data.iloc[-1]
-                                trend = (
-                                    "The short-term trend is pointing up."
-                                    if x.EMA20 > x.EMA50 else
-                                    "The short-term trend is pointing down."
-                                    if x.EMA20 < x.EMA50 else
-                                    "The short-term trend is mixed."
-                                )
-                                breakout = (
-                                    "Price has moved above its recent high."
-                                    if x.Close > x.PriorHigh10 else
-                                    "Price has moved below its recent low."
-                                    if x.Close < x.PriorLow10 else
-                                    "Price has not broken above or below its recent range."
-                                )
-                                st.write(f"- {trend}")
-                                st.write(f"- {breakout}")
-                                st.caption("TradeMind waits for the trend and price movement to agree before showing a trade.")
-                        else:
-                            st.success(f"### {plan['status']} — Trade setup found")
-
-                            # Setup-strength score is a technical heuristic, not win probability.
+                    if plan["status"] == "NO TRADE":
+                        st.warning("### WAIT — No clear entry yet")
+                        st.write("There isn't a strong enough setup right now. It's okay to wait rather than force a trade.")
+                        with st.expander("Why am I seeing WAIT?"):
                             x = setup_data.iloc[-1]
-                            atr = float(x.ATR14)
-                            trend_gap = abs(float(x.EMA20) - float(x.EMA50)) / atr
-                            if plan["status"] == "BUY":
-                                breakout_clearance = (float(x.Close) - float(x.PriorHigh10)) / atr
-                            else:
-                                breakout_clearance = (float(x.PriorLow10) - float(x.Close)) / atr
-                            strength = min(95, round(
-                                50 + min(25, max(0, trend_gap) * 25)
-                                + min(25, max(0, breakout_clearance) * 25)
+                            trend = (
+                                "The short-term trend is pointing up."
+                                if x.EMA20 > x.EMA50 else
+                                "The short-term trend is pointing down."
+                                if x.EMA20 < x.EMA50 else
+                                "The short-term trend is mixed."
+                            )
+                            breakout = (
+                                "Price has moved above its recent high."
+                                if x.Close > x.PriorHigh10 else
+                                "Price has moved below its recent low."
+                                if x.Close < x.PriorLow10 else
+                                "Price has not broken above or below its recent range."
+                            )
+                            st.write(f"- {trend}")
+                            st.write(f"- {breakout}")
+                            st.caption("TradeMind waits for the trend and price movement to agree before showing a trade.")
+                    else:
+                        st.success(f"### {plan['status']} — Trade setup found")
+
+                        # Setup-strength score is a technical heuristic, not win probability.
+                        x = setup_data.iloc[-1]
+                        atr = float(x.ATR14)
+                        trend_gap = abs(float(x.EMA20) - float(x.EMA50)) / atr
+                        if plan["status"] == "BUY":
+                            breakout_clearance = (float(x.Close) - float(x.PriorHigh10)) / atr
+                        else:
+                            breakout_clearance = (float(x.PriorLow10) - float(x.Close)) / atr
+                        strength = min(95, round(
+                            50 + min(25, max(0, trend_gap) * 25)
+                            + min(25, max(0, breakout_clearance) * 25)
+                        ))
+
+                        gauge_col, levels_col = st.columns([1, 1.35], vertical_alignment="center")
+                        with gauge_col:
+                            gauge = go.Figure(go.Indicator(
+                                mode="gauge+number",
+                                value=strength,
+                                number={"suffix": "/100", "font": {"size": 30, "color": "#f3f7fc"}},
+                                title={"text": "SETUP STRENGTH", "font": {"size": 13, "color": "#91a6bf"}},
+                                gauge={
+                                    "shape": "angular",
+                                    "axis": {"range": [0, 100], "tickwidth": 1, "tickcolor": "#91a6bf"},
+                                    "bar": {"color": "#18c58f", "thickness": 0.28},
+                                    "bgcolor": "#152235",
+                                    "borderwidth": 0,
+                                    "steps": [
+                                        {"range": [0, 40], "color": "#263445"},
+                                        {"range": [40, 70], "color": "#344052"},
+                                        {"range": [70, 100], "color": "#25483f"}
+                                    ]
+                                }
                             ))
+                            gauge.update_layout(
+                                height=220, margin=dict(l=18, r=18, t=48, b=8),
+                                paper_bgcolor="rgba(0,0,0,0)",
+                                font={"color": "#e8eef7", "family": "DM Sans"}
+                            )
+                            st.plotly_chart(gauge, use_container_width=True, config={"displayModeBar": False})
+                            st.caption("Rule-based strength score · not a win probability.")
+                        with levels_col:
+                            st.write("**Your trade levels**")
+                            m1, m2 = st.columns(2)
+                            m1.metric("Entry", inr(plan["entry"]))
+                            m2.metric("Stop loss", inr(plan["stop"]))
+                            t1, t2 = st.columns(2)
+                            t1.metric("Target 1", inr(plan["target1"]))
+                            t2.metric("Target 2", inr(plan["target2"]))
+                        with st.expander("Why this setup?"):
+                            st.write(plan["reason"])
+                            st.caption("The dial scores trend separation and breakout clearance relative to ATR. It is an unvalidated technical-strength heuristic, not a statistical confidence estimate or guarantee. The entry uses the latest available candle close; stop loss and targets are estimates, not guaranteed execution prices.")
 
-                            gauge_col, levels_col = st.columns([1, 1.35], vertical_alignment="center")
-                            with gauge_col:
-                                gauge = go.Figure(go.Indicator(
-                                    mode="gauge+number",
-                                    value=strength,
-                                    number={"suffix": "/100", "font": {"size": 30, "color": "#f3f7fc"}},
-                                    title={"text": "SETUP STRENGTH", "font": {"size": 13, "color": "#91a6bf"}},
-                                    gauge={
-                                        "shape": "angular",
-                                        "axis": {"range": [0, 100], "tickwidth": 1, "tickcolor": "#91a6bf"},
-                                        "bar": {"color": "#18c58f", "thickness": 0.28},
-                                        "bgcolor": "#152235",
-                                        "borderwidth": 0,
-                                        "steps": [
-                                            {"range": [0, 40], "color": "#263445"},
-                                            {"range": [40, 70], "color": "#344052"},
-                                            {"range": [70, 100], "color": "#25483f"}
-                                        ]
-                                    }
-                                ))
-                                gauge.update_layout(
-                                    height=220, margin=dict(l=18, r=18, t=48, b=8),
-                                    paper_bgcolor="rgba(0,0,0,0)",
-                                    font={"color": "#e8eef7", "family": "DM Sans"}
-                                )
-                                st.plotly_chart(gauge, use_container_width=True, config={"displayModeBar": False})
-                                st.caption("Rule-based strength score · not a win probability.")
-                            with levels_col:
-                                st.write("**Your trade levels**")
-                                m1, m2 = st.columns(2)
-                                m1.metric("Entry", inr(plan["entry"]))
-                                m2.metric("Stop loss", inr(plan["stop"]))
-                                t1, t2 = st.columns(2)
-                                t1.metric("Target 1", inr(plan["target1"]))
-                                t2.metric("Target 2", inr(plan["target2"]))
-                            with st.expander("Why this setup?"):
-                                st.write(plan["reason"])
-                                st.caption("The dial scores trend separation and breakout clearance relative to ATR. It is an unvalidated technical-strength heuristic, not a statistical confidence estimate or guarantee. The entry uses the latest available candle close; stop loss and targets are estimates, not guaranteed execution prices.")
-
-                    st.caption("Market data comes from Yahoo Finance and may be delayed. Check the live price in Groww before making any decision. TradeMind does not place orders.")
+            st.caption("Market data comes from Yahoo Finance and may be delayed. Check the live price in Groww before making any decision. TradeMind does not place orders.")
 elif page == "Market Overview":
     st.subheader("Market pulse")
     c1, c2 = st.columns(2)
